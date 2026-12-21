@@ -1,0 +1,63 @@
+# ── Environment & Secrets ────────────────────────────────────────────────────
+.env
+.env.*
+!.env.example
+
+# ── Python (Backend) ─────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+venv/
+.venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+.eggs/
+build/
+
+# ── Databases & Local Data ───────────────────────────────────────────────────
+*.db
+*.sqlite
+*.sqlite3
+
+# ── Node / Frontend / WhatsApp Bridge ────────────────────────────────────────
+node_modules/
+dist/
+dist-ssr/
+coverage/
+.nyc_output/
+.vite/
+*.local
+
+# ── WhatsApp Session & Auth Data ─────────────────────────────────────────────
+auth_data/
+whatsapp-bridge/auth_data/
+
+# ── SSL / Certbot Runtime Certificates ───────────────────────────────────────
+certbot/conf/
+certbot/www/
+
+# ── Logs ─────────────────────────────────────────────────────────────────────
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ── OS & IDE Files ───────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.qodo/
+*.swp
+*.swo
+*~

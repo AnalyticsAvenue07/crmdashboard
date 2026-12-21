@@ -1,0 +1,149 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: telecrm_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgrespassword
+      POSTGRES_DB: telecrm_dashboard_db
+    ports:
+      # Bound to 127.0.0.1 — PostgreSQL must NOT be publicly accessible
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d telecrm_dashboard_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: telecrm_backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgrespassword@postgres:5432/telecrm_dashboard_db
+      - TELECRM_ENTERPRISE_ID=${TELECRM_ENTERPRISE_ID:-65966e44f8b6a894c684072e}
+      - TELECRM_ACCESS_TOKEN=${TELECRM_ACCESS_TOKEN:-}
+      - TELECRM_SYNC_API_URL=${TELECRM_SYNC_API_URL:-https://next.telecrm.in/autoupdate/v2/enterprise/65966e44f8b6a894c684072e/lead/search}
+      - TARGET_CAMPAIGN_NAME=AA | Lead | TN | GenAI + Data Analytics | Sep 01
+      - SYNC_INTERVAL_HOURS=6
+      - TIMEZONE=Asia/Kolkata
+      - ENVIRONMENT=production
+      - DOMAIN_NAME=${DOMAIN_NAME:-localhost}
+      - CORS_ORIGINS=http://localhost,http://localhost:5173,http://127.0.0.1:5173,https://${DOMAIN_NAME:-localhost},http://${DOMAIN_NAME:-localhost}
+      - ENABLE_DEMO_SEED=true
+      # ── Email (SMTP) ─────────────────────────────────────────────────────
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USERNAME=${SMTP_USERNAME:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_TLS=${SMTP_TLS:-true}
+      - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL:-}
+      - SMTP_FROM_NAME=${SMTP_FROM_NAME:-TeleCRM Analytics}
+      # ── IMAP (Incoming Email) ─────────────────────────────────────────────
+      # Must point to the same inbox as SMTP_FROM_EMAIL.
+      - IMAP_HOST=${IMAP_HOST:-}
+      - IMAP_PORT=${IMAP_PORT:-993}
+      - IMAP_USERNAME=${IMAP_USERNAME:-}
+      - IMAP_PASSWORD=${IMAP_PASSWORD:-}
+      - IMAP_USE_SSL=${IMAP_USE_SSL:-true}
+      - IMAP_MAILBOX=${IMAP_MAILBOX:-INBOX}
+      - IMAP_POLL_INTERVAL_SECONDS=${IMAP_POLL_INTERVAL_SECONDS:-30}
+      # ── WhatsApp Bridge ───────────────────────────────────────────────────
+      # Points to the whatsapp-bridge service on the Docker-internal network
+      - WHATSAPP_BRIDGE_URL=${WHATSAPP_BRIDGE_URL:-http://whatsapp-bridge:3001}
+      - WHATSAPP_BRIDGE_API_KEY=${WHATSAPP_BRIDGE_API_KEY:-}
+      - WHATSAPP_BRIDGE_HEADER_NAME=${WHATSAPP_BRIDGE_HEADER_NAME:-Authorization}
+      - WHATSAPP_BRIDGE_SEND_ENDPOINT=${WHATSAPP_BRIDGE_SEND_ENDPOINT:-/send}
+      - WHATSAPP_BRIDGE_HEALTH_ENDPOINT=${WHATSAPP_BRIDGE_HEALTH_ENDPOINT:-/health}
+      # Bridge payload uses "to" as the phone key (matches Baileys bridge contract)
+      - WHATSAPP_BRIDGE_PAYLOAD_PHONE_KEY=${WHATSAPP_BRIDGE_PAYLOAD_PHONE_KEY:-to}
+      - WHATSAPP_BRIDGE_PAYLOAD_MESSAGE_KEY=${WHATSAPP_BRIDGE_PAYLOAD_MESSAGE_KEY:-message}
+      # ── Inbound WhatsApp Security ─────────────────────────────────────────
+      # Shared secret between bridge and backend for inbound webhook auth.
+      - INBOUND_WEBHOOK_SECRET=${INBOUND_WEBHOOK_SECRET:-}
+    ports:
+      # Bound to 127.0.0.1 only for local proxy security; public access goes through Nginx
+      - "127.0.0.1:8000:8000"
+
+  # ── WhatsApp Bridge ─────────────────────────────────────────────────────────
+  whatsapp-bridge:
+    build:
+      context: ./whatsapp-bridge
+      dockerfile: Dockerfile
+    container_name: telecrm_whatsapp_bridge
+    restart: unless-stopped
+    # No depends_on — bridge starts independently of backend/postgres
+    # FastAPI handles bridge unavailability gracefully (returns FAILED, not 500)
+    environment:
+      - NODE_ENV=production
+      - PORT=3001
+      - HOST=0.0.0.0
+      - WHATSAPP_AUTH_DIR=/app/auth_data
+      - LOG_LEVEL=${BRIDGE_LOG_LEVEL:-info}
+      # API key must match WHATSAPP_BRIDGE_API_KEY in backend
+      - BRIDGE_API_KEY=${WHATSAPP_BRIDGE_API_KEY:-}
+      - RECONNECT_DELAY_MS=5000
+      - MAX_RECONNECT_ATTEMPTS=10
+      # ── Inbound message forwarding ────────────────────────────────────────
+      # URL of the FastAPI backend inbound webhook (Docker-internal)
+      - BACKEND_INBOUND_URL=http://backend:8000/api/communicate/inbound/whatsapp
+      # Must match INBOUND_WEBHOOK_SECRET in backend service
+      - INBOUND_WEBHOOK_SECRET=${INBOUND_WEBHOOK_SECRET:-}
+      - INBOUND_FORWARD_TIMEOUT_MS=10000
+    # Port 3001 is NOT published to the host — internal Docker network only
+    # Nginx does NOT proxy /send or /auth/qr
+    expose:
+      - "3001"
+    volumes:
+      # Named volume persists WhatsApp session across container restarts
+      - whatsapp_auth:/app/auth_data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3001/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    networks:
+      - default
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: telecrm_frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      - DOMAIN_NAME=${DOMAIN_NAME:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./certbot/conf:/etc/letsencrypt
+      - ./certbot/www:/var/www/certbot:ro
+
+  certbot:
+    image: certbot/certbot:latest
+    container_name: telecrm_certbot
+    restart: unless-stopped
+    volumes:
+      - ./certbot/conf:/etc/letsencrypt
+      - ./certbot/www:/var/www/certbot
+    entrypoint: "/bin/sh -c 'trap exit TERM; while :; do certbot renew; sleep 12h & wait $${!}; done;'"
+
+volumes:
+  pgdata:
+  # Named volume for WhatsApp session persistence
+  # WARNING: Never run 'docker compose down -v' in production — this destroys the WA session
+  whatsapp_auth:

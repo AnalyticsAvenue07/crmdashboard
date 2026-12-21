@@ -1,0 +1,12 @@
+{
+  "name": "Analytics Avenue For Research and Development",
+  "id": "65966e44f8b6a894c684072e",
+  "creationTimeStamp": 1704357444591,
+  "teamSize": "5-20",
+  "industry": "Academy",
+  "website": "",
+  "leadIdentifierFieldId": "DEFAULT_ID_PHONE",
+  "integrations": [
+    "WordPress"
+  ]
+}
