@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     TELECRM_SYNC_API_URL: str = ""
     TARGET_CAMPAIGN_NAME: str = "AA | Lead | TN | GenAI + Data Analytics | Sep 01"
     SYNC_INTERVAL_HOURS: int = 6
-    DATABASE_URL: str = "postgresql+psycopg2://postgres:9025279547@localhost:5433/telecrm_dashboard_db"
+    DATABASE_URL: str = "postgresql+psycopg2://postgres:bdf3d54a8d3954e1db17872b6e0ab8a3d17a136da0d3cf47d01aa7d3021eeb2d@localhost:5432/telecrm_dashboard_db"
     TIMEZONE: str = "Asia/Kolkata"
     ENVIRONMENT: str = "development"
     LOG_LEVEL: str = "INFO"

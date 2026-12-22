@@ -147,3 +147,5 @@ volumes:
   # Named volume for WhatsApp session persistence
   # WARNING: Never run 'docker compose down -v' in production — this destroys the WA session
   whatsapp_auth:
+
+# end

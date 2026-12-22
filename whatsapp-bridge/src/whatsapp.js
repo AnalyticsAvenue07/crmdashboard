@@ -359,3 +359,5 @@ import crypto from 'crypto';
 function _hashJid(jid) {
   return crypto.createHash('sha256').update(jid).digest('hex').slice(0, 8);
 }
+
+// new code 
