@@ -12,6 +12,7 @@ Security:
 The endpoint deliberately returns 200 even for "unrecognized sender" cases
 so the bridge does not retry endlessly for unknown contacts.
 """
+import hmac
 import logging
 from typing import Any, Dict, Optional
 
@@ -46,7 +47,7 @@ def _verify_inbound_secret(x_inbound_secret: Optional[str] = Header(default=None
                 "Set INBOUND_WEBHOOK_SECRET to enable inbound WhatsApp tracking."
             ),
         )
-    if not x_inbound_secret or x_inbound_secret.strip() != secret.strip():
+    if not x_inbound_secret or not hmac.compare_digest(x_inbound_secret.strip(), secret.strip()):
         logger.warning("WA_INBOUND_AUTH_FAILED | unauthorized webhook call")
         raise HTTPException(status_code=401, detail="Unauthorized.")
 

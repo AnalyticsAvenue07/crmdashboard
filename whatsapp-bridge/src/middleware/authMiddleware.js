@@ -58,9 +58,17 @@ export function requireApiKey({ requireAuth = true } = {}) {
     // Health endpoint: never block, even when auth is configured
     if (!requireAuth) return next();
 
-    if (!CONFIGURED_KEY) {
-      // No key configured — warn once then allow
-      // (the bridge must be isolated to the Docker-internal network)
+    const configuredKey = process.env.BRIDGE_API_KEY || CONFIGURED_KEY;
+
+    if (!configuredKey) {
+      if (process.env.NODE_ENV === 'production') {
+        logger.error({ path: req.path }, 'BRIDGE_AUTH_UNCONFIGURED — denying access in production');
+        return res.status(503).json({
+          success: false,
+          error: 'Bridge API authentication is not configured.',
+        });
+      }
+      // Non-production fallback (only when isolated locally)
       logger.warn({ path: req.path }, 'BRIDGE_NO_AUTH_KEY — running without API key authentication');
       return next();
     }
@@ -71,7 +79,7 @@ export function requireApiKey({ requireAuth = true } = {}) {
       return res.status(401).json({ success: false, error: 'Authentication required.' });
     }
 
-    if (!safeCompare(presented, CONFIGURED_KEY)) {
+    if (!safeCompare(presented, configuredKey)) {
       logger.warn({ path: req.path }, 'AUTH_FAILED — invalid API key');
       return res.status(401).json({ success: false, error: 'Invalid API key.' });
     }

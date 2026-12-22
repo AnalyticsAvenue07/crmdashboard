@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from app.core.database import get_db
@@ -23,9 +24,12 @@ def readiness_check(db: Session = Depends(get_db)):
             "database": "connected",
             "time_ist": format_ist(get_ist_now())
         }
-    except Exception as e:
-        return {
-            "status": "unready",
-            "database": f"error: {str(e)}",
-            "time_ist": format_ist(get_ist_now())
-        }
+    except Exception:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "unready",
+                "database": "disconnected",
+                "time_ist": format_ist(get_ist_now())
+            },
+        )

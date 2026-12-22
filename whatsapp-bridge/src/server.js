@@ -52,15 +52,19 @@ app.use((req, res, next) => {
   next();
 });
 
-// Reject requests with invalid Content-Type on POST/PUT
+// Reject requests with invalid Content-Type when a request body is present
 app.use((req, res, next) => {
   if (['POST', 'PUT', 'PATCH'].includes(req.method)) {
-    const ct = req.headers['content-type'] || '';
-    if (!ct.includes('application/json') && !ct.includes('application/x-www-form-urlencoded')) {
-      return res.status(415).json({
-        success: false,
-        error: 'Content-Type must be application/json.',
-      });
+    const contentLength = parseInt(req.headers['content-length'] || '0', 10);
+    const hasBody = contentLength > 0 || Boolean(req.headers['transfer-encoding']);
+    if (hasBody) {
+      const ct = req.headers['content-type'] || '';
+      if (!ct.includes('application/json') && !ct.includes('application/x-www-form-urlencoded')) {
+        return res.status(415).json({
+          success: false,
+          error: 'Content-Type must be application/json.',
+        });
+      }
     }
   }
   next();
@@ -109,10 +113,12 @@ async function start() {
   // The bridge remains available for health checks while WhatsApp connects
   initializeWhatsApp({
     onQr: (qr) => {
-      // Print QR to container stdout for `docker logs` / terminal access
-      // Do NOT log the raw QR string — only render the visual
-      logger.info('WA_QR_READY — use GET /auth/qr (with API key) to retrieve, or check container logs');
-      qrcodeTerminal.generate(qr, { small: true });
+      // Never log raw QR content in production logs.
+      // Terminal rendering is strictly opt-in for local dev via PRINT_QR_IN_LOGS=true.
+      logger.info('WA_QR_READY — retrieve via authenticated GET /auth/qr');
+      if (process.env.PRINT_QR_IN_LOGS === 'true') {
+        qrcodeTerminal.generate(qr, { small: true });
+      }
     },
   }).catch((err) => {
     logger.error({ err: err.message }, 'WA_INIT_FAILED — service still running for health checks');

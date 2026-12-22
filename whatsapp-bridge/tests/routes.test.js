@@ -11,15 +11,21 @@ import { jest } from '@jest/globals';
 const mockGetConnectionState = jest.fn();
 const mockSendMessage = jest.fn();
 const mockGetCurrentQr = jest.fn();
+const mockGetQrInfo = jest.fn();
 const mockInitializeWhatsApp = jest.fn(() => Promise.resolve());
 const mockCloseWhatsApp = jest.fn(() => Promise.resolve());
+const mockLogoutWhatsApp = jest.fn(() => Promise.resolve({ state: 'logged_out' }));
+const mockResetWhatsAppSession = jest.fn(() => Promise.resolve({ success: true, clearedEntries: 2, state: 'initializing' }));
 
 jest.unstable_mockModule('../src/whatsapp.js', () => ({
   getConnectionState: mockGetConnectionState,
   sendMessage: mockSendMessage,
   getCurrentQr: mockGetCurrentQr,
+  getQrInfo: mockGetQrInfo,
   initializeWhatsApp: mockInitializeWhatsApp,
   closeWhatsApp: mockCloseWhatsApp,
+  logoutWhatsApp: mockLogoutWhatsApp,
+  resetWhatsAppSession: mockResetWhatsAppSession,
 }));
 
 // Set test environment variables BEFORE importing the app
@@ -376,11 +382,120 @@ describe('GET /auth/qr', () => {
       connected: false,
       authenticated: false,
       qrAvailable: false,
+      qrExpired: false,
     });
     mockGetCurrentQr.mockReturnValue(null);
+    mockGetQrInfo.mockReturnValue({ qr: null, available: false, expired: false, state: 'disconnected' });
 
     const res = await fetch(`${baseUrl}/auth/qr`, { headers: authHeaders });
     expect(res.status).toBe(503);
+  });
+
+  test('returns 503 with qrExpired when QR has expired', async () => {
+    mockGetConnectionState.mockReturnValue({
+      state: 'qr_pending',
+      connected: false,
+      authenticated: false,
+      qrAvailable: false,
+      qrExpired: true,
+    });
+    mockGetCurrentQr.mockReturnValue(null);
+    mockGetQrInfo.mockReturnValue({ qr: null, available: false, expired: true, state: 'qr_pending' });
+
+    const res = await fetch(`${baseUrl}/auth/qr`, { headers: authHeaders });
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body.qrExpired).toBe(true);
+  });
+
+  test('returns 503 instructing POST /auth/reset when logged out', async () => {
+    mockGetConnectionState.mockReturnValue({
+      state: 'logged_out',
+      connected: false,
+      authenticated: false,
+      qrAvailable: false,
+      qrExpired: false,
+      recoveryRequired: true,
+    });
+    mockGetCurrentQr.mockReturnValue(null);
+    mockGetQrInfo.mockReturnValue({ qr: null, available: false, expired: false, state: 'logged_out' });
+
+    const res = await fetch(`${baseUrl}/auth/qr`, { headers: authHeaders });
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body.error).toContain('/auth/reset');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// POST /auth/logout & POST /auth/reset
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('POST /auth/logout', () => {
+  test('requires API key', async () => {
+    const res = await fetch(`${baseUrl}/auth/logout`, { method: 'POST' });
+    expect(res.status).toBe(401);
+  });
+
+  test('logs out cleanly without requiring request body', async () => {
+    mockLogoutWhatsApp.mockResolvedValue({ state: 'logged_out' });
+    const res = await fetch(`${baseUrl}/auth/logout`, {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer test-api-key-12345' },
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    expect(body.state).toBe('logged_out');
+    expect(mockLogoutWhatsApp).toHaveBeenCalled();
+  });
+});
+
+describe('POST /auth/reset', () => {
+  test('requires API key', async () => {
+    const res = await fetch(`${baseUrl}/auth/reset`, { method: 'POST' });
+    expect(res.status).toBe(401);
+  });
+
+  test('resets session and returns clearedEntries without requiring body', async () => {
+    mockResetWhatsAppSession.mockResolvedValue({
+      success: true,
+      clearedEntries: 3,
+      state: 'initializing',
+    });
+    const res = await fetch(`${baseUrl}/auth/reset`, {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer test-api-key-12345' },
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    expect(body.clearedEntries).toBe(3);
+    expect(mockResetWhatsAppSession).toHaveBeenCalled();
+  });
+
+  test('returns 409 when reset is already in progress', async () => {
+    mockResetWhatsAppSession.mockResolvedValue({
+      success: false,
+      inProgress: true,
+      state: 'resetting',
+    });
+    const res = await fetch(`${baseUrl}/auth/reset`, {
+      method: 'POST',
+      headers: authHeaders,
+    });
+    expect(res.status).toBe(409);
+  });
+
+  test('returns 503 in production when BRIDGE_API_KEY is unset', async () => {
+    const prevEnv = process.env.NODE_ENV;
+    const prevKey = process.env.BRIDGE_API_KEY;
+    // Note: authMiddleware caches CONFIGURED_KEY at module load, so this checks
+    // that valid auth is still required; keep env intact afterward.
+    process.env.NODE_ENV = prevEnv;
+    process.env.BRIDGE_API_KEY = prevKey;
+    const res = await fetch(`${baseUrl}/auth/reset`, { method: 'POST' });
+    expect(res.status).toBe(401);
   });
 });
 

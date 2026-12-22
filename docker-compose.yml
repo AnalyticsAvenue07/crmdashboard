@@ -40,7 +40,7 @@ services:
       - ENVIRONMENT=production
       - DOMAIN_NAME=${DOMAIN_NAME:-localhost}
       - CORS_ORIGINS=http://localhost,http://localhost:5173,http://127.0.0.1:5173,https://${DOMAIN_NAME:-localhost},http://${DOMAIN_NAME:-localhost}
-      - ENABLE_DEMO_SEED=true
+      - ENABLE_DEMO_SEED=${ENABLE_DEMO_SEED:-false}
       # ── Email (SMTP) ─────────────────────────────────────────────────────
       - SMTP_HOST=${SMTP_HOST:-}
       - SMTP_PORT=${SMTP_PORT:-587}
@@ -94,6 +94,8 @@ services:
       - BRIDGE_API_KEY=${WHATSAPP_BRIDGE_API_KEY:-}
       - RECONNECT_DELAY_MS=5000
       - MAX_RECONNECT_ATTEMPTS=10
+      - QR_EXPIRATION_MS=${QR_EXPIRATION_MS:-60000}
+      - PRINT_QR_IN_LOGS=${PRINT_QR_IN_LOGS:-false}
       # ── Inbound message forwarding ────────────────────────────────────────
       # URL of the FastAPI backend inbound webhook (Docker-internal)
       - BACKEND_INBOUND_URL=http://backend:8000/api/communicate/inbound/whatsapp

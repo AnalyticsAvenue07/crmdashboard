@@ -82,6 +82,11 @@ server {
         proxy_pass_header X-Export-Format;
     }
 
+    # Block Docker-internal inbound webhook from public internet
+    location /api/communicate/inbound/ {
+        return 403;
+    }
+
     # Standard Backend API Proxy
     location /api/ {
         proxy_pass http://backend:8000/api/;

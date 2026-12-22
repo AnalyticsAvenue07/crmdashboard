@@ -3,10 +3,11 @@
  *
  * Endpoints:
  *   POST /send            — Send a WhatsApp message (requires auth)
- *   GET  /health          — Service health (no auth required)
+ *   GET  /health          — Service health (no auth required; separate from WA auth)
  *   GET  /status          — Detailed operational status (requires auth)
  *   GET  /auth/qr         — Return QR code for authentication (requires auth)
- *   POST /auth/logout     — Log out and reset session (requires auth)
+ *   POST /auth/logout     — Log out session into recoverable logged_out state (requires auth)
+ *   POST /auth/reset      — Wipe invalid auth creds and reinitialize for new QR (requires auth)
  *
  * All endpoints sanitize error messages — no credentials, JIDs, or internal
  * stack traces are included in HTTP responses.
@@ -19,8 +20,9 @@ import {
   sendMessage,
   getConnectionState,
   getCurrentQr,
-  initializeWhatsApp,
-  closeWhatsApp,
+  getQrInfo,
+  logoutWhatsApp,
+  resetWhatsAppSession,
 } from './whatsapp.js';
 import logger from './utils/logger.js';
 
@@ -32,24 +34,8 @@ const MAX_MESSAGE_LENGTH = 4096;  // WhatsApp max text message length
 // POST /send
 // ─────────────────────────────────────────────────────────────────────────────
 
-/**
- * Send a WhatsApp message.
- *
- * Request body:
- *   { "to": "+919876543210", "message": "Hello" }
- *
- * Success response (200):
- *   { "success": true, "messageId": "actual-baileys-message-id" }
- *
- * Error responses:
- *   400 — invalid request (bad phone, empty message, etc.)
- *   503 — WhatsApp not connected / authenticated
- *   500 — Baileys send failure
- */
 router.post('/send', requireApiKey(), async (req, res) => {
   const { to, message } = req.body || {};
-
-  // ── Input validation ──────────────────────────────────────────────────────
 
   if (!to || typeof to !== 'string' || !to.trim()) {
     return res.status(400).json({
@@ -72,8 +58,6 @@ router.post('/send', requireApiKey(), async (req, res) => {
     });
   }
 
-  // ── Phone normalization ───────────────────────────────────────────────────
-
   const { normalized, error: phoneError } = normalizePhone(to);
   if (!normalized) {
     return res.status(400).json({
@@ -81,8 +65,6 @@ router.post('/send', requireApiKey(), async (req, res) => {
       error: phoneError || 'Invalid phone number.',
     });
   }
-
-  // ── Connection check ──────────────────────────────────────────────────────
 
   const { connected, state } = getConnectionState();
   if (!connected) {
@@ -95,16 +77,12 @@ router.post('/send', requireApiKey(), async (req, res) => {
     return res.status(503).json({ success: false, error: reason });
   }
 
-  // ── Convert to JID and send ───────────────────────────────────────────────
-
   const jid = toWhatsAppJid(normalized);
-
   logger.info({ jidLen: jid.length }, 'WA_SEND_REQUEST');
 
   const result = await sendMessage(jid, message.trim());
 
   if (!result.success) {
-    // Distinguish "not connected" errors (503) from actual send failures (500)
     const isConnectivityError =
       result.error?.includes('not connected') ||
       result.error?.includes('not authenticated') ||
@@ -129,20 +107,19 @@ router.post('/send', requireApiKey(), async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Service health check. No authentication required.
- * Used by Docker HEALTHCHECK and FastAPI bridge connectivity check.
- *
- * Returns 200 always (service is running).
- * The `connected` field indicates WhatsApp session status.
+ * Service liveness health check. No authentication required.
+ * Always returns 200 when the Express process is alive so Docker healthcheck
+ * stays decoupled from WhatsApp authentication/connection state.
  */
 router.get('/health', requireApiKey({ requireAuth: false }), (req, res) => {
-  const { connected, authenticated, state } = getConnectionState();
+  const { connected, authenticated, state, recoveryRequired } = getConnectionState();
   return res.status(200).json({
     success: true,
     service: 'whatsapp-bridge',
     connected,
     authenticated,
     state,
+    recoveryRequired: Boolean(recoveryRequired),
   });
 });
 
@@ -150,20 +127,27 @@ router.get('/health', requireApiKey({ requireAuth: false }), (req, res) => {
 // GET /status
 // ─────────────────────────────────────────────────────────────────────────────
 
-/**
- * Detailed operational status. Requires API key.
- * Does NOT expose session data, JIDs, or credentials.
- */
 router.get('/status', requireApiKey(), (req, res) => {
-  const { connected, authenticated, state, qrAvailable } = getConnectionState();
+  const {
+    connected,
+    authenticated,
+    state,
+    qrAvailable,
+    qrExpired,
+    qrGeneratedAt,
+    qrExpiresAt,
+    recoveryRequired,
+    lastDisconnectCode,
+  } = getConnectionState();
 
   const stateDescriptions = {
     initializing: 'Service is initializing the WhatsApp connection.',
-    qr_pending: 'WhatsApp requires QR authentication. Scan the QR code via GET /auth/qr.',
+    qr_pending: 'WhatsApp requires QR authentication. Retrieve the QR code via GET /auth/qr.',
     connecting: 'Connecting to WhatsApp servers.',
     connected: 'WhatsApp session is active and ready to send messages.',
     disconnected: 'WhatsApp is disconnected. Reconnection may be in progress.',
-    logged_out: 'WhatsApp session was logged out. Re-authentication required.',
+    logged_out: 'WhatsApp session was logged out (HTTP 401). Administrator must call POST /auth/reset to clear invalid credentials and generate a new QR code.',
+    resetting: 'Resetting WhatsApp authentication credentials and reinitializing session.',
   };
 
   return res.status(200).json({
@@ -177,6 +161,11 @@ router.get('/status', requireApiKey(), (req, res) => {
       authenticated,
       qrRequired: state === 'qr_pending',
       qrAvailable,
+      qrExpired: Boolean(qrExpired),
+      qrGeneratedAt: qrGeneratedAt || null,
+      qrExpiresAt: qrExpiresAt || null,
+      recoveryRequired: Boolean(recoveryRequired),
+      lastDisconnectCode: lastDisconnectCode ?? null,
     },
   });
 });
@@ -185,16 +174,11 @@ router.get('/status', requireApiKey(), (req, res) => {
 // GET /auth/qr
 // ─────────────────────────────────────────────────────────────────────────────
 
-/**
- * Return the current QR code for WhatsApp authentication.
- * REQUIRES authentication — never expose publicly through Nginx.
- *
- * The QR code is returned as a raw string for terminal rendering.
- * Use: `node -e "fetch(...).then(r=>r.text()).then(console.log)"` or curl.
- */
 router.get('/auth/qr', requireApiKey(), (req, res) => {
-  const { state } = getConnectionState();
+  const { state, qrExpired, qrGeneratedAt, qrExpiresAt } = getConnectionState();
   const qr = getCurrentQr();
+  const info = typeof getQrInfo === 'function' ? getQrInfo() : null;
+  const expired = Boolean(qrExpired || info?.expired);
 
   if (state === 'connected') {
     return res.status(200).json({
@@ -204,22 +188,31 @@ router.get('/auth/qr', requireApiKey(), (req, res) => {
     });
   }
 
+  if (expired) {
+    return res.status(503).json({
+      success: false,
+      error: 'The current QR code has expired. Wait for refresh or call POST /auth/reset to generate a new QR code.',
+      state,
+      qrExpired: true,
+    });
+  }
+
   if (!qr) {
     return res.status(503).json({
       success: false,
       error: state === 'logged_out'
-        ? 'Session is logged out. Restart the bridge to generate a new QR code.'
+        ? 'Session is logged out. Call POST /auth/reset to clear invalid credentials and generate a new QR code.'
         : 'No QR code is currently available. Check /status for connection state.',
       state,
     });
   }
 
-  // Return QR as JSON — the admin renders it using qrcode-terminal locally
-  // or any QR library. The raw string is the raw QR data, not an image.
   return res.status(200).json({
     success: true,
-    qr,  // raw QR string — render with qrcode-terminal
+    qr,
     state,
+    generatedAt: qrGeneratedAt || info?.generatedAt || null,
+    expiresAt: qrExpiresAt || info?.expiresAt || null,
     instruction: 'Open WhatsApp > Linked Devices > Link a Device, then scan this QR.',
   });
 });
@@ -228,24 +221,50 @@ router.get('/auth/qr', requireApiKey(), (req, res) => {
 // POST /auth/logout
 // ─────────────────────────────────────────────────────────────────────────────
 
-/**
- * Gracefully log out and disconnect the WhatsApp session.
- * REQUIRES authentication.
- * After logout, the bridge enters logged_out state and requires restart + QR scan.
- */
 router.post('/auth/logout', requireApiKey(), async (req, res) => {
   logger.warn('ADMIN_LOGOUT_REQUESTED');
   try {
-    await closeWhatsApp();
+    const result = await logoutWhatsApp();
     return res.status(200).json({
       success: true,
-      message: 'WhatsApp session logged out. Restart the container and re-authenticate.',
+      state: result?.state || 'logged_out',
+      message: 'WhatsApp session logged out. Call POST /auth/reset to clear credentials and generate a new QR code.',
     });
   } catch (err) {
     logger.error({ err: err.message }, 'LOGOUT_ERROR');
     return res.status(500).json({
       success: false,
       error: 'Logout failed. Check service logs.',
+    });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// POST /auth/reset
+// ─────────────────────────────────────────────────────────────────────────────
+
+router.post('/auth/reset', requireApiKey(), async (req, res) => {
+  logger.warn('ADMIN_SESSION_RESET_REQUESTED');
+  try {
+    const result = await resetWhatsAppSession();
+    if (result?.inProgress) {
+      return res.status(409).json({
+        success: false,
+        state: result.state,
+        error: 'A session reset is already in progress.',
+      });
+    }
+    return res.status(200).json({
+      success: true,
+      state: result?.state || 'initializing',
+      clearedEntries: result?.clearedEntries ?? 0,
+      message: 'WhatsApp authentication credentials reset. Reinitializing session; retrieve the new QR via GET /auth/qr.',
+    });
+  } catch (err) {
+    logger.error({ err: err.message }, 'SESSION_RESET_ERROR');
+    return res.status(500).json({
+      success: false,
+      error: 'Session reset failed. Check service logs.',
     });
   }
 });
