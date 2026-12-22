@@ -30,7 +30,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      - DATABASE_URL=postgresql://postgres:postgrespassword@postgres:5432/telecrm_dashboard_db
+      - DATABASE_URL=postgresql+psycopg2://postgres:postgrespassword@postgres:5432/telecrm_dashboard_db
       - TELECRM_ENTERPRISE_ID=${TELECRM_ENTERPRISE_ID:-65966e44f8b6a894c684072e}
       - TELECRM_ACCESS_TOKEN=${TELECRM_ACCESS_TOKEN:-}
       - TELECRM_SYNC_API_URL=${TELECRM_SYNC_API_URL:-https://next.telecrm.in/autoupdate/v2/enterprise/65966e44f8b6a894c684072e/lead/search}

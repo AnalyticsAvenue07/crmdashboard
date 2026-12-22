@@ -1,5 +1,6 @@
 import os
 from typing import List
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
@@ -14,7 +15,7 @@ class Settings(BaseSettings):
     TELECRM_SYNC_API_URL: str = ""
     TARGET_CAMPAIGN_NAME: str = "AA | Lead | TN | GenAI + Data Analytics | Sep 01"
     SYNC_INTERVAL_HOURS: int = 6
-    DATABASE_URL: str = "postgresql://postgres:9025279547@localhost:5433/telecrm_dashboard_db"
+    DATABASE_URL: str = "postgresql+psycopg2://postgres:9025279547@localhost:5433/telecrm_dashboard_db"
     TIMEZONE: str = "Asia/Kolkata"
     ENVIRONMENT: str = "development"
     LOG_LEVEL: str = "INFO"
@@ -59,6 +60,18 @@ class Settings(BaseSettings):
     # The bridge sends this in the X-Inbound-Secret header when pushing
     # incoming WhatsApp messages to /api/communicate/inbound/whatsapp.
     INBOUND_WEBHOOK_SECRET: str = ""
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def normalize_database_url(cls, value: str) -> str:
+        """Ensure bare postgresql:// URLs explicitly use the installed psycopg2 driver.
+
+        SQLAlchemy 2.1+ defaults bare postgresql:// URLs to psycopg (v3), while
+        this project installs psycopg2-binary.
+        """
+        if isinstance(value, str) and value.startswith("postgresql://"):
+            return value.replace("postgresql://", "postgresql+psycopg2://", 1)
+        return value
 
     def get_cors_origins(self) -> List[str]:
         origins = [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]

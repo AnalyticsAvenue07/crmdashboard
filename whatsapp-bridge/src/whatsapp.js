@@ -28,7 +28,6 @@ import {
 import { Boom } from '@hapi/boom';
 import logger from './utils/logger.js';
 import { forwardInboundMessage } from './inboundForwarder.js';
-import { forwardInboundMessage } from './inboundForwarder.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Configuration
