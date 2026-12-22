@@ -108,7 +108,7 @@ services:
       # Named volume persists WhatsApp session across container restarts
       - whatsapp_auth:/app/auth_data
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3001/health || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/health || exit 1"]
       interval: 30s
       timeout: 10s
       start_period: 30s
