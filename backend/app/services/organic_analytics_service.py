@@ -396,7 +396,23 @@ class OrganicAnalyticsService:
         )
 
         diff = local_organic_count - telecrm_organic_count
-        is_reconciled = (diff == 0 and local_organic_count > 0)
+        last_status = last_sync.status if last_sync else "IDLE"
+        last_conflicts = getattr(last_sync, "organic_conflicts", 0) if last_sync else 0
+        last_failed = getattr(last_sync, "organic_failed", 0) if last_sync else 0
+        last_missing = last_sync.records_missing if last_sync else 0
+        last_has_issues = (
+            last_status in ("FAILED", "PARTIAL")
+            or last_conflicts > 0
+            or last_failed > 0
+            or last_missing > 0
+            or (last_sync is not None and last_sync.error_count > 0)
+        )
+        is_reconciled = (
+            last_sync is not None
+            and last_status in ("COMPLETE", "SUCCESS")
+            and diff == 0
+            and not last_has_issues
+        )
 
         # Status comparison
         counts = (
@@ -442,15 +458,28 @@ class OrganicAnalyticsService:
         if dual_ids:
             dual_warning = f"{len(dual_ids)} lead(s) exist in both target campaign and Organic Lead scope."
 
-        if is_reconciled:
+        if last_sync is None:
+            audit_status = "AUDIT WARNING"
+            detail = "No organic synchronization run has completed yet."
+        elif last_status == "FAILED":
+            audit_status = "AUDIT FAILED"
+            detail = f"Last organic sync failed: {last_sync.error_message or 'Unknown error'}."
+        elif is_reconciled:
             audit_status = "AUDIT VERIFIED"
             detail = f"Local live DB matches TeleCRM with {local_organic_count} Organic Leads. Zero discrepancies."
+        elif last_has_issues:
+            audit_status = "AUDIT WARNING" if last_failed == 0 and abs(diff) < 5 else "AUDIT FAILED"
+            detail = (
+                f"Last organic sync {last_status}: Local DB has {local_organic_count} vs TeleCRM "
+                f"{telecrm_organic_count} (diff: {diff}, conflicts: {last_conflicts}, "
+                f"failed: {last_failed}, missing: {last_missing})."
+            )
         elif abs(diff) > 0:
             audit_status = "AUDIT WARNING" if abs(diff) < 5 else "AUDIT FAILED"
             detail = f"Discrepancy detected: Local DB has {local_organic_count} vs TeleCRM {telecrm_organic_count} (diff: {diff})."
         else:
-            audit_status = "AUDIT VERIFIED"
-            detail = f"Local DB has {local_organic_count} Organic Leads."
+            audit_status = "AUDIT WARNING"
+            detail = f"Local DB has {local_organic_count} Organic Leads; awaiting complete verification."
 
         last_sync_str = format_ist(last_sync.completed_at) if last_sync and last_sync.completed_at else None
 
@@ -469,6 +498,13 @@ class OrganicAnalyticsService:
             unique_records=last_sync.unique_records if last_sync else 0,
             duplicate_records=last_sync.duplicate_records if last_sync else 0,
             missing_records=last_sync.records_missing if last_sync else 0,
+            organic_detected=getattr(last_sync, "organic_detected", 0) if last_sync else 0,
+            organic_conflicts=last_conflicts,
+            organic_inserted=getattr(last_sync, "organic_inserted", 0) if last_sync else 0,
+            organic_updated=getattr(last_sync, "organic_updated", 0) if last_sync else 0,
+            organic_skipped=getattr(last_sync, "organic_skipped", 0) if last_sync else 0,
+            organic_failed=last_failed,
+            sync_status=last_status,
             unmapped_statuses_count=0,
             last_sync_at=last_sync_str,
             sync_duration_seconds=last_sync.sync_duration_seconds if last_sync else None,
@@ -685,6 +721,13 @@ class OrganicAnalyticsService:
             records_updated=last_run.records_updated if last_run else 0,
             records_missing=last_run.records_missing if last_run else 0,
             duplicate_records=last_run.duplicate_records if last_run else 0,
+            organic_detected=getattr(last_run, "organic_detected", 0) if last_run else 0,
+            organic_conflicts=getattr(last_run, "organic_conflicts", 0) if last_run else 0,
+            organic_inserted=getattr(last_run, "organic_inserted", 0) if last_run else 0,
+            organic_updated=getattr(last_run, "organic_updated", 0) if last_run else 0,
+            organic_skipped=getattr(last_run, "organic_skipped", 0) if last_run else 0,
+            organic_failed=getattr(last_run, "organic_failed", 0) if last_run else 0,
+            warning_details=getattr(last_run, "warning_details", None) if last_run else None,
             telecrm_total_count=last_run.telecrm_total_count if last_run else 0,
             sync_status_detail=last_run.sync_status_detail if last_run else None,
             error_count=last_run.error_count if last_run else 0,

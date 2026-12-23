@@ -23,6 +23,11 @@ class TeleCRMClient:
         self.sync_url = settings.get_sync_url()
         self.timeout = REQUEST_TIMEOUT
         self.last_total_count: int = 0
+        self.workspace_total_count: int = 0
+        self.campaign_total_count: int = 0
+        self.organic_total_count: int = 0
+        self.last_fetch_failed: bool = False
+        self.last_fetch_pages: int = 0
 
     def _headers(self) -> Dict[str, str]:
         return {
@@ -168,6 +173,9 @@ class TeleCRMClient:
         """
         skip = 0
         total_matched = 0
+        self.last_fetch_failed = False
+        self.last_fetch_pages = 0
+        self.campaign_total_count = 0
 
         while True:
             body: Dict[str, Any] = {
@@ -183,11 +191,13 @@ class TeleCRMClient:
             resp = await self._post(body, params=params)
 
             if not resp or "data" not in resp:
-                logger.info(f"TELECRM_FETCH_DONE | no_more_data | skip={skip}")
+                self.last_fetch_failed = True
+                logger.warning(f"TELECRM_FETCH_INCOMPLETE | missing_data_response | skip={skip}")
                 break
 
+            self.last_fetch_pages += 1
             leads_batch = resp.get("data", [])
-            total_count = resp.get("total_count", 0)
+            total_count = resp.get("total_count", 0) or 0
             self.workspace_total_count = total_count
             self.last_total_count = total_count
 
@@ -209,7 +219,9 @@ class TeleCRMClient:
                 break
 
             skip += len(leads_batch)
-            if skip >= total_count:
+            if total_count > 0 and skip >= total_count:
+                break
+            if total_count == 0 and len(leads_batch) < page_size:
                 break
 
         self.campaign_total_count = total_matched
@@ -295,6 +307,8 @@ class TeleCRMClient:
         """
         skip = 0
         total_fetched = 0
+        self.last_fetch_failed = False
+        self.last_fetch_pages = 0
 
         while True:
             body: Dict[str, Any] = {
@@ -309,11 +323,13 @@ class TeleCRMClient:
             resp = await self._post(body, params=params)
 
             if not resp or "data" not in resp:
-                logger.info(f"TELECRM_FETCH_ALL_DONE | no_more_data | skip={skip}")
+                self.last_fetch_failed = True
+                logger.warning(f"TELECRM_FETCH_ALL_INCOMPLETE | missing_data_response | skip={skip}")
                 break
 
+            self.last_fetch_pages += 1
             leads_batch = resp.get("data", [])
-            total_count = resp.get("total_count", 0)
+            total_count = resp.get("total_count", 0) or 0
             self.workspace_total_count = total_count
             self.last_total_count = total_count
 
@@ -327,7 +343,9 @@ class TeleCRMClient:
                 break
 
             skip += len(leads_batch)
-            if skip >= total_count:
+            if total_count > 0 and skip >= total_count:
+                break
+            if total_count == 0 and len(leads_batch) < page_size:
                 break
 
     def is_organic_lead(self, lead_data: Dict[str, Any]) -> tuple[bool, Optional[str]]:
@@ -365,6 +383,9 @@ class TeleCRMClient:
         """
         skip = 0
         total_organic_matched = 0
+        self.last_fetch_failed = False
+        self.last_fetch_pages = 0
+        self.organic_total_count = 0
 
         while True:
             body: Dict[str, Any] = {
@@ -380,11 +401,13 @@ class TeleCRMClient:
             resp = await self._post(body, params=params)
 
             if not resp or "data" not in resp:
-                logger.info(f"TELECRM_ORGANIC_FETCH_DONE | no_more_data | skip={skip}")
+                self.last_fetch_failed = True
+                logger.warning(f"TELECRM_ORGANIC_FETCH_INCOMPLETE | missing_data_response | skip={skip}")
                 break
 
+            self.last_fetch_pages += 1
             leads_batch = resp.get("data", [])
-            total_count = resp.get("total_count", 0)
+            total_count = resp.get("total_count", 0) or 0
             self.workspace_total_count = total_count
             self.last_total_count = total_count
 
@@ -406,7 +429,9 @@ class TeleCRMClient:
                 break
 
             skip += len(leads_batch)
-            if skip >= total_count:
+            if total_count > 0 and skip >= total_count:
+                break
+            if total_count == 0 and len(leads_batch) < page_size:
                 break
 
         self.organic_total_count = total_organic_matched

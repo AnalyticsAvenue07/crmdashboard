@@ -596,6 +596,73 @@ function DashboardContent() {
                 onRefresh={refetchOrganicRecon}
                 isLoading={isOrganicReconLoading}
               />
+              {syncStatus && (
+                <div className="rounded-[8px] border border-[#242938] bg-[#12151D] p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-semibold text-[#E8EAED] uppercase tracking-wider">
+                        Campaign Sync Telemetry ({syncStatus.status})
+                      </h4>
+                      <p className="text-[11px] text-[#8A8F9C] mt-0.5">
+                        {syncStatus.sync_status_detail || 'No sync run recorded yet.'}
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-mono text-[#8A8F9C]">
+                      Trigger: <strong className="text-[#E8EAED]">{syncStatus.trigger_source || 'MANUAL'}</strong>
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 text-xs">
+                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
+                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Workspace Fetched</span>
+                      <span className="text-base font-bold font-mono text-[#E8EAED]">{syncStatus.workspace_fetched ?? syncStatus.leads_fetched}</span>
+                    </div>
+                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
+                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Campaign Matched</span>
+                      <span className="text-base font-bold font-mono text-[#5B8DEF]">{syncStatus.campaign_matched ?? 0}</span>
+                    </div>
+                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
+                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Campaign Ins / Upd</span>
+                      <span className="text-base font-bold font-mono text-[#3DD68C]">{syncStatus.leads_inserted} / {syncStatus.leads_updated}</span>
+                    </div>
+                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
+                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Organic Detected</span>
+                      <span className="text-base font-bold font-mono text-[#5B8DEF]">{syncStatus.organic_detected ?? 0}</span>
+                    </div>
+                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
+                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Organic Persisted</span>
+                      <span className="text-base font-bold font-mono text-[#3DD68C]">
+                        {(syncStatus.organic_inserted ?? 0) + (syncStatus.organic_updated ?? 0)}
+                      </span>
+                    </div>
+                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
+                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Quarantined Conflicts</span>
+                      <span className={`text-base font-bold font-mono ${(syncStatus.organic_conflicts ?? 0) > 0 ? 'text-[#F0B429]' : 'text-[#3DD68C]'}`}>
+                        {syncStatus.organic_conflicts ?? 0}
+                      </span>
+                    </div>
+                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
+                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Organic Skipped</span>
+                      <span className="text-base font-bold font-mono text-[#8A8F9C]">{syncStatus.organic_skipped ?? 0}</span>
+                    </div>
+                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
+                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Failed (Camp / Org)</span>
+                      <span className={`text-base font-bold font-mono ${(syncStatus.records_failed ?? 0) + (syncStatus.organic_failed ?? 0) > 0 ? 'text-[#F0655B]' : 'text-[#E8EAED]'}`}>
+                        {syncStatus.records_failed ?? 0} / {syncStatus.organic_failed ?? 0}
+                      </span>
+                    </div>
+                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
+                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Missing</span>
+                      <span className={`text-base font-bold font-mono ${syncStatus.missing_leads > 0 ? 'text-[#F0655B]' : 'text-[#E8EAED]'}`}>
+                        {syncStatus.missing_leads}
+                      </span>
+                    </div>
+                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
+                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Duplicates</span>
+                      <span className="text-base font-bold font-mono text-[#E8EAED]">{syncStatus.duplicate_leads}</span>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

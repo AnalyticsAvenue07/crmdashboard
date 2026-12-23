@@ -72,15 +72,33 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const isOrganicTab = activeTab === 'organic';
 
-  // Campaign Sync status
+  // Campaign Sync status (never display COMPLETE for IDLE or unknown state)
   const isPartial = syncStatus?.status === 'PARTIAL SYNC' || syncStatus?.status === 'PARTIAL';
   const isFailed = syncStatus?.status === 'FAILED';
-  const campaignSyncPill = isFailed ? 'FAILED' : isPartial ? 'PARTIAL' : isSyncing ? 'SYNCING' : 'COMPLETE';
+  const isComplete = syncStatus?.status === 'COMPLETE' || syncStatus?.status === 'SUCCESS';
+  const campaignSyncPill = isSyncing
+    ? 'SYNCING'
+    : isFailed
+    ? 'FAILED'
+    : isPartial
+    ? 'PARTIAL'
+    : isComplete
+    ? 'COMPLETE'
+    : 'IDLE';
 
-  // Organic Sync status
+  // Organic Sync status (independent; never display COMPLETE for IDLE or unknown state)
   const isOrgFailed = organicSyncStatus?.status === 'FAILED';
   const isOrgPartial = organicSyncStatus?.status === 'PARTIAL' || organicSyncStatus?.status === 'PARTIAL SYNC';
-  const organicSyncPill = isOrgFailed ? 'FAILED' : isOrgPartial ? 'PARTIAL' : isOrganicSyncing ? 'SYNCING' : 'COMPLETE';
+  const isOrgComplete = organicSyncStatus?.status === 'COMPLETE' || organicSyncStatus?.status === 'SUCCESS';
+  const organicSyncPill = isOrganicSyncing
+    ? 'SYNCING'
+    : isOrgFailed
+    ? 'FAILED'
+    : isOrgPartial
+    ? 'PARTIAL'
+    : isOrgComplete
+    ? 'COMPLETE'
+    : 'IDLE';
 
   const currentSyncPill = isOrganicTab ? organicSyncPill : campaignSyncPill;
   const currentIsSyncing = isOrganicTab ? isOrganicSyncing : isSyncing;
@@ -197,6 +215,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <XCircle className="h-3 w-3" />
               ) : currentSyncPill === 'PARTIAL' ? (
                 <AlertTriangle className="h-3 w-3" />
+              ) : currentSyncPill === 'IDLE' ? (
+                <ShieldCheck className="h-3 w-3" />
               ) : (
                 <CheckCircle2 className="h-3 w-3" />
               )}

@@ -83,6 +83,13 @@ class OrganicReconciliationResponse(BaseModel):
     unique_records: int = 0
     duplicate_records: int = 0
     missing_records: int = 0
+    organic_detected: int = 0
+    organic_conflicts: int = 0
+    organic_inserted: int = 0
+    organic_updated: int = 0
+    organic_skipped: int = 0
+    organic_failed: int = 0
+    sync_status: Optional[str] = None
     unmapped_statuses_count: int = 0
     last_sync_at: Optional[str] = None
     sync_duration_seconds: Optional[float] = None
@@ -142,6 +149,13 @@ class OrganicSyncStatusResponse(BaseModel):
     records_updated: int = 0
     records_missing: int = 0
     duplicate_records: int = 0
+    organic_detected: int = 0
+    organic_conflicts: int = 0
+    organic_inserted: int = 0
+    organic_updated: int = 0
+    organic_skipped: int = 0
+    organic_failed: int = 0
+    warning_details: Optional[Any] = None
     telecrm_total_count: int = 0
     sync_status_detail: Optional[str] = None
     error_count: int = 0

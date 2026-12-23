@@ -183,6 +183,12 @@ class TeleCRMSyncService:
                 campaign_matched=0,
                 campaign_records=0,
                 organic_records=0,
+                organic_detected=0,
+                organic_conflicts=0,
+                organic_inserted=0,
+                organic_updated=0,
+                organic_skipped=0,
+                organic_failed=0,
                 records_processed=0,
                 records_inserted=0,
                 records_updated=0,
@@ -257,8 +263,14 @@ class TeleCRMSyncService:
                 impacted_dates: set = set()
                 impacted_lead_ids: list = []
                 warning_list: List[Dict[str, Any]] = []
+                processed_ids: set = set()
                 campaign_matched_count = 0
-                organic_matched_count = 0
+                organic_detected_count = 0
+                organic_conflicts_count = 0
+                organic_inserted_count = 0
+                organic_updated_count = 0
+                organic_skipped_count = 0
+                organic_failed_count = 0
 
                 # 4. Ingest and synchronize leads into database
                 for raw_lead in fetched_leads:
@@ -266,10 +278,15 @@ class TeleCRMSyncService:
                     if not telecrm_id:
                         continue
 
+                    # Deduplicate within the same sync run so duplicates are never double-counted
+                    if telecrm_id in processed_ids:
+                        continue
+                    processed_ids.add(telecrm_id)
+
                     # Determine organic status
                     is_org, raw_org_val = self.client.is_organic_lead(raw_lead)
                     if is_org:
-                        organic_matched_count += 1
+                        organic_detected_count += 1
 
                     # Authoritatively extract Facebook campaign info
                     fb_info = self.client.extract_facebook_campaign(raw_lead)
@@ -291,10 +308,15 @@ class TeleCRMSyncService:
                         logger.warning(warn_item["detail"])
                         warning_list.append(warn_item)
                         sync_run.warnings += 1
+                        organic_conflicts_count += 1
+                        organic_skipped_count += 1
                         fb_info = None  # Do NOT assign campaign to organic lead
+                        continue
 
                     if not fb_info:
                         # Lead is not a verified Facebook campaign member; skip campaign assignment
+                        if is_org:
+                            organic_skipped_count += 1
                         continue
 
                     # Check existing lead locally
@@ -311,6 +333,8 @@ class TeleCRMSyncService:
                         logger.warning(warn_item["detail"])
                         warning_list.append(warn_item)
                         sync_run.warnings += 1
+                        organic_conflicts_count += 1
+                        organic_skipped_count += 1
                         continue
 
                     campaign_matched_count += 1
@@ -419,7 +443,7 @@ class TeleCRMSyncService:
 
                             else:
                                 existing_lead.campaign_id = lead_campaign.id
-                                existing_lead.organic_lead = False
+                                # Preserve existing organic_lead classification (already guaranteed non-organic here)
                                 existing_lead.name = name
                                 existing_lead.phone = phone
                                 existing_lead.email = email
@@ -466,6 +490,7 @@ class TeleCRMSyncService:
                     except Exception as row_err:
                         logger.error(f"LEAD_INGEST_ERROR | lead_id={telecrm_id} | error={type(row_err).__name__}: {str(row_err)}")
                         sync_run.records_failed += 1
+                        sync_run.error_count += 1
                         warning_list.append({
                             "lead_id": telecrm_id,
                             "type": "ROW_INGEST_ERROR",
@@ -475,27 +500,52 @@ class TeleCRMSyncService:
                 db.commit()
 
                 # 5. Populate audit metrics
+                fetch_failed = bool(getattr(self.client, "last_fetch_failed", False))
                 sync_run.campaign_matched = campaign_matched_count
                 sync_run.campaign_records = campaign_matched_count
-                sync_run.organic_records = organic_matched_count
+                sync_run.organic_detected = organic_detected_count
+                sync_run.organic_conflicts = organic_conflicts_count
+                sync_run.organic_inserted = organic_inserted_count
+                sync_run.organic_updated = organic_updated_count
+                sync_run.organic_skipped = organic_skipped_count
+                sync_run.organic_failed = organic_failed_count
+                # Backward-compatible organic_records reports persisted organic records only (never merely detected)
+                sync_run.organic_records = organic_inserted_count + organic_updated_count
                 sync_run.warning_details = warning_list
-                sync_run.telecrm_total_count = getattr(self.client, "campaign_total_count", campaign_matched_count)
+                sync_run.telecrm_total_count = getattr(self.client, "campaign_total_count", 0) or campaign_matched_count
                 if sync_run.expected_records == 0:
                     sync_run.expected_records = sync_run.telecrm_total_count
+                sync_run.missing_records = max(0, campaign_matched_count - sync_run.records_processed)
 
                 # Final status determination
-                if sync_run.records_failed > 0 or sync_run.warnings > 0:
+                if fetch_failed and sync_run.workspace_fetched == 0 and sync_run.records_processed == 0:
+                    sync_run.status = "FAILED"
+                    sync_run.error_count += 1
+                    sync_run.error_message = "TeleCRM fetch failed with zero workspace records returned"
+                    sync_run.sync_status_detail = (
+                        "FAILED: Unable to fetch records from TeleCRM API"
+                    )
+                elif fetch_failed or sync_run.records_failed > 0 or sync_run.warnings > 0 or organic_conflicts_count > 0:
                     sync_run.status = "PARTIAL"
                     sync_run.sync_status_detail = (
-                        f"PARTIAL: {sync_run.records_processed} processed, {sync_run.records_failed} failed, "
-                        f"{sync_run.warnings} warnings ({sync_run.campaign_matched} campaign leads matched from {sync_run.workspace_fetched} fetched)"
+                        f"PARTIAL: {sync_run.records_processed} campaign persisted "
+                        f"({sync_run.records_inserted} inserted, {sync_run.records_updated} updated), "
+                        f"{sync_run.records_failed} failed, {organic_conflicts_count} conflicts, "
+                        f"{organic_detected_count} organic detected (0 persisted by campaign sync), "
+                        f"{sync_run.warnings} warnings from {sync_run.workspace_fetched} fetched"
                     )
                 else:
                     sync_run.status = "COMPLETE"
                     sync_run.missing_records = 0
+                    organic_note = (
+                        f"; {organic_detected_count} organic detected (skipped for organic sync)"
+                        if organic_detected_count > 0
+                        else ""
+                    )
                     sync_run.sync_status_detail = (
                         f"COMPLETE: {sync_run.records_processed} campaign leads synchronized "
-                        f"({sync_run.workspace_fetched} workspace records evaluated)"
+                        f"({sync_run.records_inserted} inserted, {sync_run.records_updated} updated) "
+                        f"from {sync_run.workspace_fetched} workspace records evaluated{organic_note}"
                     )
 
                 sync_run.completed_at = get_utc_now()
@@ -505,6 +555,8 @@ class TeleCRMSyncService:
                     f"SYNC_COMPLETED | run_id={sync_run.id} | status={sync_run.status} | "
                     f"workspace_fetched={sync_run.workspace_fetched} | campaign_matched={sync_run.campaign_matched} | "
                     f"inserted={sync_run.records_inserted} | updated={sync_run.records_updated} | "
+                    f"organic_detected={sync_run.organic_detected} | organic_conflicts={sync_run.organic_conflicts} | "
+                    f"organic_skipped={sync_run.organic_skipped} | "
                     f"failed={sync_run.records_failed} | warnings={sync_run.warnings}"
                 )
                 return sync_run

@@ -224,7 +224,14 @@ async def test_pagination_full_workspace_568_records(db_session):
     assert sync_run.workspace_fetched == 568
     assert sync_run.records_fetched == 568
     assert sync_run.campaign_matched == 50
-    assert sync_run.organic_records == 20
+    assert sync_run.organic_detected == 20
+    assert sync_run.organic_inserted == 0
+    assert sync_run.organic_updated == 0
+    assert sync_run.organic_skipped == 20
+    assert sync_run.organic_conflicts == 0
+    assert sync_run.organic_failed == 0
+    # Backward-compatible organic_records must NOT report merely detected records as persisted
+    assert sync_run.organic_records == 0
     assert sync_run.trigger_source == "SCHEDULED"
     assert sync_run.status == "COMPLETE"
     assert sync_run.records_failed == 0

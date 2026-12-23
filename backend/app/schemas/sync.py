@@ -15,6 +15,12 @@ class SyncStatusResponse(BaseModel):
     campaign_matched: int = 0
     campaign_records: int = 0
     organic_records: int = 0
+    organic_detected: int = 0
+    organic_conflicts: int = 0
+    organic_inserted: int = 0
+    organic_updated: int = 0
+    organic_skipped: int = 0
+    organic_failed: int = 0
     records_processed: int = 0
     leads_inserted: int = 0
     leads_updated: int = 0

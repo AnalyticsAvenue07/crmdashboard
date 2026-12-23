@@ -127,8 +127,37 @@ export const OrganicReconciliationPanel: React.FC<OrganicReconciliationPanelProp
               <span className="text-base font-bold font-mono text-[#E8EAED]">{reconciliation.records_fetched}</span>
             </div>
             <div className="p-2.5 rounded-[6px] bg-[#12151D] border border-[#242938]">
-              <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Unique Records</span>
-              <span className="text-base font-bold font-mono text-[#3DD68C]">{reconciliation.unique_records}</span>
+              <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Organic Detected</span>
+              <span className="text-base font-bold font-mono text-[#5B8DEF]">
+                {reconciliation.organic_detected ?? reconciliation.unique_records}
+              </span>
+            </div>
+            <div className="p-2.5 rounded-[6px] bg-[#12151D] border border-[#242938]">
+              <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Persisted (Ins / Upd)</span>
+              <span className="text-base font-bold font-mono text-[#3DD68C]">
+                {(reconciliation.organic_inserted ?? 0) + (reconciliation.organic_updated ?? 0)}{' '}
+                <span className="text-[10px] text-[#8A8F9C] font-normal">
+                  ({reconciliation.organic_inserted ?? 0} / {reconciliation.organic_updated ?? 0})
+                </span>
+              </span>
+            </div>
+            <div className="p-2.5 rounded-[6px] bg-[#12151D] border border-[#242938]">
+              <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Quarantined Conflicts</span>
+              <span className={`text-base font-bold font-mono ${(reconciliation.organic_conflicts ?? 0) > 0 ? 'text-[#F0B429]' : 'text-[#3DD68C]'}`}>
+                {reconciliation.organic_conflicts ?? 0}
+              </span>
+            </div>
+            <div className="p-2.5 rounded-[6px] bg-[#12151D] border border-[#242938]">
+              <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Failed / Skipped</span>
+              <span className={`text-base font-bold font-mono ${(reconciliation.organic_failed ?? 0) > 0 ? 'text-[#F0655B]' : 'text-[#E8EAED]'}`}>
+                {reconciliation.organic_failed ?? 0} / {reconciliation.organic_skipped ?? 0}
+              </span>
+            </div>
+            <div className="p-2.5 rounded-[6px] bg-[#12151D] border border-[#242938]">
+              <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Duplicates / Missing</span>
+              <span className="text-base font-bold font-mono text-[#E8EAED]">
+                {reconciliation.duplicate_records} / {reconciliation.missing_records}
+              </span>
             </div>
             <div className="p-2.5 rounded-[6px] bg-[#12151D] border border-[#242938]">
               <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Sync Duration</span>
@@ -139,7 +168,7 @@ export const OrganicReconciliationPanel: React.FC<OrganicReconciliationPanelProp
             <div className="p-2.5 rounded-[6px] bg-[#12151D] border border-[#242938]">
               <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Last Synchronized</span>
               <span className="text-xs font-mono text-[#8A8F9C] block mt-1">
-                {reconciliation.last_sync_at || 'Recent'}
+                {reconciliation.last_sync_at || 'Not synced yet'}
               </span>
             </div>
           </div>
