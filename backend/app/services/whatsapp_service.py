@@ -17,6 +17,7 @@ import logging
 import re
 import time
 from typing import Optional, Tuple
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -84,6 +85,42 @@ def _missing_bridge_vars() -> list[str]:
 # Main send function
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _safe_bridge_target(url: str) -> str:
+    """Return scheme://host[:port]/path with any userinfo, query, or fragment stripped."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        if parts.port:
+            host = f"{host}:{parts.port}"
+        return urlunsplit((parts.scheme, host, parts.path, "", ""))
+    except Exception:
+        return "[INVALID_URL]"
+
+
+def _join_bridge_url(base_url: str, endpoint: str, default_endpoint: str) -> str:
+    """Safely join base bridge URL and endpoint path with a single slash."""
+    raw_path = (endpoint or default_endpoint).strip() or default_endpoint
+    clean_path = "/" + raw_path.lstrip("/")
+    parts = urlsplit(base_url.strip())
+    if parts.scheme and parts.netloc:
+        base_path = parts.path.rstrip("/")
+        return urlunsplit((parts.scheme, parts.netloc, base_path + clean_path, parts.query, parts.fragment))
+    return base_url.rstrip("/") + clean_path
+
+
+def _extract_error_reason(resp: httpx.Response) -> str:
+    """Extract a sanitised error message from a bridge HTTP error response."""
+    try:
+        err_data = resp.json()
+        if isinstance(err_data, dict):
+            reason = err_data.get("error") or err_data.get("message") or str(resp.text)[:200]
+        else:
+            reason = str(resp.text)[:200]
+    except Exception:
+        reason = str(resp.text)[:200]
+    return str(reason)[:200]
+
+
 def send_whatsapp(
     phone: str,
     message: str,
@@ -104,9 +141,10 @@ def send_whatsapp(
         logger.error("WHATSAPP_CONFIG_MISSING | vars=%s", ", ".join(missing))
         return False, None, err, "FAILED"
 
-    bridge_url = settings.WHATSAPP_BRIDGE_URL.rstrip("/")
+    bridge_url = settings.WHATSAPP_BRIDGE_URL
     send_endpoint = settings.WHATSAPP_BRIDGE_SEND_ENDPOINT or "/send"
-    full_url = bridge_url + send_endpoint
+    full_url = _join_bridge_url(bridge_url, send_endpoint, "/send")
+    safe_target = _safe_bridge_target(full_url)
 
     phone_key = settings.WHATSAPP_BRIDGE_PAYLOAD_PHONE_KEY or "to"
     message_key = settings.WHATSAPP_BRIDGE_PAYLOAD_MESSAGE_KEY or "message"
@@ -157,26 +195,28 @@ def send_whatsapp(
 
         elif resp.status_code in (400, 422):
             # Bridge-level validation error — treat as definitive failure
-            try:
-                err_data = resp.json()
-                reason = err_data.get("error") or err_data.get("message") or str(resp.text)[:200]
-            except Exception:
-                reason = str(resp.text)[:200]
+            reason = _extract_error_reason(resp)
             logger.warning("WHATSAPP_BRIDGE_REJECTED | status=%d | reason=%s", resp.status_code, reason)
             return False, None, f"WhatsApp bridge rejected the message: {reason}", "FAILED"
 
-        elif resp.status_code == 401:
-            logger.error("WHATSAPP_AUTH_FAILED | status=401")
+        elif resp.status_code in (401, 403):
+            logger.error("WHATSAPP_AUTH_FAILED | status=%d", resp.status_code)
             return False, None, "WhatsApp bridge authentication failed.", "FAILED"
 
+        elif resp.status_code == 503:
+            reason = _extract_error_reason(resp)
+            logger.error("WHATSAPP_BRIDGE_UNAVAILABLE | status=503 | reason=%s", reason)
+            return False, None, f"WhatsApp bridge unavailable: {reason}", "FAILED"
+
         else:
-            logger.error("WHATSAPP_BRIDGE_ERROR | status=%d", resp.status_code)
+            reason = _extract_error_reason(resp)
+            logger.error("WHATSAPP_BRIDGE_ERROR | status=%d | reason=%s", resp.status_code, reason)
             return False, None, f"WhatsApp bridge returned an unexpected status: {resp.status_code}.", "UNKNOWN"
 
     except httpx.TimeoutException:
         # IMPORTANT: timeout does NOT mean the message wasn't delivered.
         # The bridge may have accepted and queued it. Return UNKNOWN.
-        logger.error("WHATSAPP_TIMEOUT | url=%s | timeout=%ds", full_url, timeout)
+        logger.error("WHATSAPP_TIMEOUT | target=%s | timeout=%ds", safe_target, timeout)
         return (
             False,
             None,
@@ -187,8 +227,13 @@ def send_whatsapp(
             "UNKNOWN",
         )
 
-    except httpx.ConnectError:
-        logger.error("WHATSAPP_CONNECT_ERROR | bridge_url=[REDACTED]")
+    except httpx.ConnectError as exc:
+        logger.error(
+            "WHATSAPP_CONNECT_ERROR | target=%s | err_type=%s | detail=%s",
+            safe_target,
+            type(exc).__name__,
+            str(exc)[:200],
+        )
         return False, None, "Could not connect to the WhatsApp bridge. It may be offline.", "FAILED"
 
     except Exception as exc:
@@ -201,9 +246,9 @@ def check_bridge_connectivity() -> Tuple[bool, str]:
     if not _is_bridge_configured():
         return False, "WHATSAPP_BRIDGE_URL is not configured."
 
-    bridge_url = settings.WHATSAPP_BRIDGE_URL.rstrip("/")
+    bridge_url = settings.WHATSAPP_BRIDGE_URL
     health_path = settings.WHATSAPP_BRIDGE_HEALTH_ENDPOINT or "/health"
-    full_url = bridge_url + health_path
+    full_url = _join_bridge_url(bridge_url, health_path, "/health")
 
     headers: dict = {}
     if settings.WHATSAPP_BRIDGE_API_KEY:

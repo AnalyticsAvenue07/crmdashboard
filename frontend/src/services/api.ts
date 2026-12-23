@@ -274,6 +274,11 @@ export const api = {
       body: JSON.stringify(req),
     }),
 
+  retryWhatsApp: (leadId: number, logId: number) =>
+    fetchJson<SendWhatsAppResponse>(`/leads/${leadId}/communicate/whatsapp/${logId}/retry`, {
+      method: 'POST',
+    }),
+
   getCommunicationHistory: (leadId: number, channel?: string, direction?: string, limit = 50) => {
     const params = new URLSearchParams();
     if (channel) params.append('channel', channel);

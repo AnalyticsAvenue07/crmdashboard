@@ -134,6 +134,8 @@ export const SendWhatsAppModal: React.FC<SendWhatsAppModalProps> = ({ isOpen, le
       } catch { /* use raw message */ }
       setError(detail);
       notifyToast('error', 'WhatsApp Failed', detail);
+      // Refresh communication history so the FAILED log entry (and its Retry action) appears immediately
+      if (lead) onSent?.(-1);
     } finally {
       setIsSending(false);
     }

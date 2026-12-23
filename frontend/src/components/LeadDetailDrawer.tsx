@@ -1,8 +1,8 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { 
   X, Phone, Mail, User, Calendar, Clock, ShieldCheck, 
-  MessageCircle, Send, CheckCircle2, AlertCircle, Loader2,
-  ArrowUpRight, ArrowDownLeft, ChevronDown, ChevronUp, RefreshCw 
+  MessageCircle, Send, Check, CheckCheck, AlertCircle, AlertTriangle,
+  XCircle, Loader2, ArrowUpRight, ArrowDownLeft, ChevronDown, ChevronUp, RefreshCw 
 } from 'lucide-react';
 import { LeadDetail } from '../types/dashboard';
 import { CommunicationLogItem } from '../types/communication';
@@ -23,12 +23,29 @@ type ActiveModal = null | 'email' | 'whatsapp';
 
 const STATUS_LABEL: Record<string, { label: string; color: string }> = {
   SENT: { label: 'Sent', color: '#3DD68C' },
-  DELIVERED: { label: 'Delivered', color: '#3DD68C' },
+  DELIVERED: { label: 'Delivered', color: '#2DD4BF' },
   RECEIVED: { label: 'Received', color: '#2DD4BF' },
   PENDING: { label: 'Pending', color: '#5B8DEF' },
   UNKNOWN: { label: 'Unknown', color: '#F0A25B' },
   FAILED: { label: 'Failed', color: '#F0655B' },
 };
+
+function renderStatusIcon(status: string) {
+  switch (status) {
+    case 'DELIVERED':
+      return <CheckCheck className="h-2.5 w-2.5" />;
+    case 'SENT':
+      return <Check className="h-2.5 w-2.5" />;
+    case 'PENDING':
+      return <Clock className="h-2.5 w-2.5" />;
+    case 'UNKNOWN':
+      return <AlertTriangle className="h-2.5 w-2.5" />;
+    case 'FAILED':
+      return <XCircle className="h-2.5 w-2.5" />;
+    default:
+      return <ArrowUpRight className="h-2.5 w-2.5" />;
+  }
+}
 
 function formatTimestamp(ts: string): string {
   try {
@@ -52,6 +69,7 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
   const [commError, setCommError] = useState<string | null>(null);
   const [channelFilter, setChannelFilter] = useState<'all' | 'email' | 'whatsapp'>('all');
   const [expandedLogs, setExpandedLogs] = useState<Record<number, boolean>>({});
+  const [retryingLogId, setRetryingLogId] = useState<number | null>(null);
 
   const toggleExpand = (id: number) => {
     setExpandedLogs(prev => ({ ...prev, [id]: !prev[id] }));
@@ -95,6 +113,27 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
   const handleMessageSent = (logId: number) => {
     // Refresh history after a successful send
     if (lead) loadHistory(lead.id);
+  };
+
+  const handleRetryWhatsApp = async (logId: number) => {
+    if (!lead || retryingLogId !== null) return;
+    setRetryingLogId(logId);
+    setCommError(null);
+    try {
+      await api.retryWhatsApp(lead.id, logId);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Retry failed.';
+      let detail = msg;
+      try {
+        const jsonPart = msg.replace(/^API Error \d+:\s*/, '');
+        const parsed = JSON.parse(jsonPart);
+        detail = parsed.detail || msg;
+      } catch { /* use raw */ }
+      setCommError(detail);
+    } finally {
+      setRetryingLogId(null);
+      loadHistory(lead.id, true);
+    }
   };
 
   if (!isOpen) return null;
@@ -337,7 +376,7 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
                                     className="text-[10px] px-1.5 py-0.5 rounded-[3px] font-mono font-medium flex items-center gap-1"
                                     style={{ color: st.color, backgroundColor: st.color + '18', border: `1px solid ${st.color}33` }}
                                   >
-                                    <ArrowUpRight className="h-2.5 w-2.5" /> {st.label}
+                                    {renderStatusIcon(log.status)} {st.label}
                                   </span>
                                 )}
                               </div>
@@ -384,10 +423,38 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
                               </div>
                             )}
 
-                            {/* Failure reason if failed */}
+                            {/* Failure reason + explicit retry for FAILED outbound WhatsApp */}
                             {log.failure_reason && (
-                              <div className="text-[10px] text-[#F0655B] bg-[#F0655B]/10 p-1.5 rounded-[4px] border border-[#F0655B]/20 font-mono">
-                                Error: {log.failure_reason}
+                              <div className="text-[10px] text-[#F0655B] bg-[#F0655B]/10 p-1.5 rounded-[4px] border border-[#F0655B]/20 font-mono flex items-start justify-between gap-2">
+                                <span className="break-words">Error: {log.failure_reason}</span>
+                                {!isInbound && log.channel === 'whatsapp' && log.status === 'FAILED' && (
+                                  <button
+                                    onClick={() => handleRetryWhatsApp(log.id)}
+                                    disabled={retryingLogId === log.id}
+                                    className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-[3px] bg-[#F0655B]/20 hover:bg-[#F0655B]/30 border border-[#F0655B]/40 text-[#F0655B] font-medium cursor-pointer disabled:opacity-50"
+                                  >
+                                    {retryingLogId === log.id ? (
+                                      <><Loader2 className="h-2.5 w-2.5 animate-spin" /> Retrying…</>
+                                    ) : (
+                                      <><RefreshCw className="h-2.5 w-2.5" /> Retry</>
+                                    )}
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                            {!log.failure_reason && !isInbound && log.channel === 'whatsapp' && log.status === 'FAILED' && (
+                              <div className="flex justify-end">
+                                <button
+                                  onClick={() => handleRetryWhatsApp(log.id)}
+                                  disabled={retryingLogId === log.id}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[3px] bg-[#F0655B]/20 hover:bg-[#F0655B]/30 border border-[#F0655B]/40 text-[#F0655B] text-[10px] font-mono font-medium cursor-pointer disabled:opacity-50"
+                                >
+                                  {retryingLogId === log.id ? (
+                                    <><Loader2 className="h-2.5 w-2.5 animate-spin" /> Retrying…</>
+                                  ) : (
+                                    <><RefreshCw className="h-2.5 w-2.5" /> Retry</>
+                                  )}
+                                </button>
                               </div>
                             )}
                           </div>

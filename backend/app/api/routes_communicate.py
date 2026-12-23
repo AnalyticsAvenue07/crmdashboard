@@ -21,6 +21,7 @@ from app.schemas.communication import (
 from app.services.communication_service import (
     send_lead_email,
     send_lead_whatsapp,
+    retry_lead_whatsapp,
     get_communication_history,
     get_templates,
 )
@@ -128,7 +129,7 @@ def send_whatsapp_to_lead(
         raise HTTPException(status_code=422, detail=message)
 
     if not success:
-        # Distinguish UNKNOWN (timeout) from FAILED
+        # Distinguish UNKNOWN (timeout) from duplicate-prevented FAILED/PENDING and send failure
         status_str = log.status if log else "FAILED"
         if status_str == "UNKNOWN":
             # Return 202 for uncertain outcomes — bridge may have accepted it
@@ -139,7 +140,48 @@ def send_whatsapp_to_lead(
                 provider_message_id=log.provider_message_id,
                 message=message,
             )
+        if "already submitted" in message.lower():
+            raise HTTPException(status_code=409, detail=message)
         raise HTTPException(status_code=500, detail=message)
+
+    return SendWhatsAppResponse(
+        status="sent",
+        log_id=log.id,
+        recipient=log.recipient,
+        provider_message_id=log.provider_message_id,
+        message=message,
+    )
+
+
+@router.post("/{lead_id}/communicate/whatsapp/{log_id}/retry", response_model=SendWhatsAppResponse)
+def retry_whatsapp_for_lead(
+    lead_id: int,
+    log_id: int,
+    db: Session = Depends(get_db),
+):
+    """
+    Explicitly retry a definitively FAILED outbound WhatsApp message.
+    Preserves duplicate-send protection by rejecting SENT, DELIVERED, PENDING, and UNKNOWN logs.
+    """
+    lead = _get_lead_or_404(db, lead_id)
+    success, log, message, outcome = retry_lead_whatsapp(db=db, lead=lead, log_id=log_id)
+
+    if outcome == "NOT_FOUND":
+        raise HTTPException(status_code=404, detail=message)
+    if outcome == "CONFLICT":
+        raise HTTPException(status_code=409, detail=message)
+    if outcome == "INVALID":
+        raise HTTPException(status_code=422, detail=message)
+    if outcome == "UNKNOWN" and log is not None:
+        return SendWhatsAppResponse(
+            status="unknown",
+            log_id=log.id,
+            recipient=log.recipient,
+            provider_message_id=log.provider_message_id,
+            message=message,
+        )
+    if not success or log is None:
+        raise HTTPException(status_code=502, detail=message)
 
     return SendWhatsAppResponse(
         status="sent",

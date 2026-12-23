@@ -563,6 +563,197 @@ class TestWhatsAppService:
         assert log1.id == log2.id
         assert client_instance.post.call_count == 1
 
+    @patch("app.services.whatsapp_service.httpx.Client")
+    @patch("app.services.whatsapp_service.settings")
+    def test_send_whatsapp_baileys_response_and_endpoint_normalization(
+        self, mock_settings, mock_client, db_session, lead_with_email
+    ):
+        mock_settings.WHATSAPP_BRIDGE_URL = "http://whatsapp-bridge:3001/"
+        mock_settings.WHATSAPP_BRIDGE_SEND_ENDPOINT = "send"  # missing leading slash
+        mock_settings.WHATSAPP_BRIDGE_API_KEY = "secret"
+        mock_settings.WHATSAPP_BRIDGE_HEADER_NAME = "Authorization"
+        mock_settings.WHATSAPP_BRIDGE_PAYLOAD_PHONE_KEY = "to"
+        mock_settings.WHATSAPP_BRIDGE_PAYLOAD_MESSAGE_KEY = "message"
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"success": True, "messageId": "BAE5123456"}
+
+        client_instance = MagicMock()
+        client_instance.post.return_value = mock_resp
+        mock_client.return_value.__enter__ = MagicMock(return_value=client_instance)
+        mock_client.return_value.__exit__ = MagicMock(return_value=False)
+
+        success, log, _ = send_lead_whatsapp(
+            db=db_session,
+            lead=lead_with_email,
+            body="Hello {{name}}",
+            idempotency_key=_ikey(),
+        )
+
+        assert success is True
+        assert log.status == "SENT"
+        assert log.provider_message_id == "BAE5123456"
+        called_url = client_instance.post.call_args.args[0]
+        assert called_url == "http://whatsapp-bridge:3001/send"
+        called_json = client_instance.post.call_args.kwargs["json"]
+        assert called_json["to"] == lead_with_email.phone
+
+    @patch("app.services.whatsapp_service.httpx.Client")
+    @patch("app.services.whatsapp_service.settings")
+    def test_connect_error_logs_sanitized_target(self, mock_settings, mock_client, db_session, lead_with_email, caplog):
+        import httpx
+        import logging
+        mock_settings.WHATSAPP_BRIDGE_URL = "http://user:supersecret@whatsapp-bridge:3001?token=abc"
+        mock_settings.WHATSAPP_BRIDGE_SEND_ENDPOINT = "/send"
+        mock_settings.WHATSAPP_BRIDGE_API_KEY = "my_api_key"
+        mock_settings.WHATSAPP_BRIDGE_HEADER_NAME = "Authorization"
+        mock_settings.WHATSAPP_BRIDGE_PAYLOAD_PHONE_KEY = "to"
+        mock_settings.WHATSAPP_BRIDGE_PAYLOAD_MESSAGE_KEY = "message"
+
+        client_instance = MagicMock()
+        client_instance.post.side_effect = httpx.ConnectError("Connection refused")
+        mock_client.return_value.__enter__ = MagicMock(return_value=client_instance)
+        mock_client.return_value.__exit__ = MagicMock(return_value=False)
+
+        with caplog.at_level(logging.ERROR, logger="telecrm_analytics.whatsapp_service"):
+            success, log, msg = send_lead_whatsapp(
+                db=db_session, lead=lead_with_email, body="Test", idempotency_key=_ikey()
+            )
+
+        assert success is False
+        assert log.status == "FAILED"
+        assert "WHATSAPP_CONNECT_ERROR" in caplog.text
+        assert "whatsapp-bridge:3001/send" in caplog.text
+        assert "Connection refused" in caplog.text
+        assert "supersecret" not in caplog.text
+        assert "token=abc" not in caplog.text
+        assert "my_api_key" not in caplog.text
+
+    @patch("app.services.whatsapp_service.httpx.Client")
+    @patch("app.services.whatsapp_service.settings")
+    def test_bridge_error_503_and_401(self, mock_settings, mock_client, db_session, lead_with_email):
+        mock_settings.WHATSAPP_BRIDGE_URL = "http://whatsapp-bridge:3001"
+        mock_settings.WHATSAPP_BRIDGE_SEND_ENDPOINT = "/send"
+        mock_settings.WHATSAPP_BRIDGE_API_KEY = "wrong"
+        mock_settings.WHATSAPP_BRIDGE_HEADER_NAME = "Authorization"
+        mock_settings.WHATSAPP_BRIDGE_PAYLOAD_PHONE_KEY = "to"
+        mock_settings.WHATSAPP_BRIDGE_PAYLOAD_MESSAGE_KEY = "message"
+
+        client_instance = MagicMock()
+        mock_client.return_value.__enter__ = MagicMock(return_value=client_instance)
+        mock_client.return_value.__exit__ = MagicMock(return_value=False)
+
+        resp_401 = MagicMock()
+        resp_401.status_code = 401
+        client_instance.post.return_value = resp_401
+        ok1, log1, msg1 = send_lead_whatsapp(db_session, lead_with_email, "Test 401", _ikey())
+        assert ok1 is False
+        assert log1.status == "FAILED"
+        assert "auth" in msg1.lower()
+
+        resp_503 = MagicMock()
+        resp_503.status_code = 503
+        resp_503.json.return_value = {"success": False, "error": "WhatsApp is not connected."}
+        client_instance.post.return_value = resp_503
+        ok2, log2, msg2 = send_lead_whatsapp(db_session, lead_with_email, "Test 503", _ikey())
+        assert ok2 is False
+        assert log2.status == "FAILED"
+        assert "not connected" in msg2.lower()
+
+    @patch("app.services.whatsapp_service.httpx.Client")
+    @patch("app.services.whatsapp_service.settings")
+    def test_duplicate_failed_returns_409_and_explicit_retry_succeeds(
+        self, mock_settings, mock_client, client, db_session, lead_with_email
+    ):
+        import httpx
+        mock_settings.WHATSAPP_BRIDGE_URL = "http://whatsapp-bridge:3001"
+        mock_settings.WHATSAPP_BRIDGE_SEND_ENDPOINT = "/send"
+        mock_settings.WHATSAPP_BRIDGE_API_KEY = ""
+        mock_settings.WHATSAPP_BRIDGE_HEADER_NAME = "Authorization"
+        mock_settings.WHATSAPP_BRIDGE_PAYLOAD_PHONE_KEY = "to"
+        mock_settings.WHATSAPP_BRIDGE_PAYLOAD_MESSAGE_KEY = "message"
+
+        client_instance = MagicMock()
+        mock_client.return_value.__enter__ = MagicMock(return_value=client_instance)
+        mock_client.return_value.__exit__ = MagicMock(return_value=False)
+
+        # 1. Initial attempt fails with ConnectError
+        client_instance.post.side_effect = httpx.ConnectError("Connection refused")
+        key = _ikey()
+        resp1 = client.post(f"/api/leads/{lead_with_email.id}/communicate/whatsapp", json={
+            "body": "Hello retry",
+            "idempotency_key": key,
+        })
+        assert resp1.status_code == 500
+
+        log = db_session.query(CommunicationLog).filter_by(idempotency_key=key).first()
+        assert log is not None
+        assert log.status == "FAILED"
+
+        # 2. Resubmitting the same idempotency_key must NOT silently resend — returns 409
+        resp_dup = client.post(f"/api/leads/{lead_with_email.id}/communicate/whatsapp", json={
+            "body": "Hello retry",
+            "idempotency_key": key,
+        })
+        assert resp_dup.status_code == 409
+        assert "retry" in resp_dup.json()["detail"].lower()
+        assert client_instance.post.call_count == 1
+
+        # 3. Explicit retry succeeds and updates the same log row
+        ok_resp = MagicMock()
+        ok_resp.status_code = 200
+        ok_resp.json.return_value = {"success": True, "messageId": "wa_retry_ok"}
+        client_instance.post.side_effect = None
+        client_instance.post.return_value = ok_resp
+
+        resp_retry = client.post(f"/api/leads/{lead_with_email.id}/communicate/whatsapp/{log.id}/retry")
+        assert resp_retry.status_code == 200
+        assert resp_retry.json()["status"] == "sent"
+        assert resp_retry.json()["log_id"] == log.id
+        assert resp_retry.json()["provider_message_id"] == "wa_retry_ok"
+        assert client_instance.post.call_count == 2
+
+        db_session.refresh(log)
+        assert log.status == "SENT"
+        assert log.failure_reason is None
+        assert log.message_metadata["retry_count"] == 1
+
+        # 4. Retrying a SENT log must be rejected with 409 Conflict
+        resp_retry_again = client.post(f"/api/leads/{lead_with_email.id}/communicate/whatsapp/{log.id}/retry")
+        assert resp_retry_again.status_code == 409
+        assert client_instance.post.call_count == 2
+
+    @patch("app.services.whatsapp_service.httpx.Client")
+    @patch("app.services.whatsapp_service.settings")
+    def test_retry_rejects_delivered_pending_and_unknown(
+        self, mock_settings, mock_client, client, db_session, lead_with_email
+    ):
+        mock_settings.WHATSAPP_BRIDGE_URL = "http://whatsapp-bridge:3001"
+        mock_settings.WHATSAPP_BRIDGE_SEND_ENDPOINT = "/send"
+        mock_settings.WHATSAPP_BRIDGE_API_KEY = ""
+        mock_settings.WHATSAPP_BRIDGE_HEADER_NAME = "Authorization"
+        mock_settings.WHATSAPP_BRIDGE_PAYLOAD_PHONE_KEY = "to"
+        mock_settings.WHATSAPP_BRIDGE_PAYLOAD_MESSAGE_KEY = "message"
+
+        for status in ("DELIVERED", "PENDING", "UNKNOWN"):
+            log = CommunicationLog(
+                lead_id=lead_with_email.id,
+                channel="whatsapp",
+                direction="OUTBOUND",
+                recipient=lead_with_email.phone,
+                body=f"Status {status}",
+                idempotency_key=_ikey(),
+                status=status,
+            )
+            db_session.add(log)
+            db_session.commit()
+
+            resp = client.post(f"/api/leads/{lead_with_email.id}/communicate/whatsapp/{log.id}/retry")
+            assert resp.status_code == 409, f"Expected 409 for status={status}, got {resp.status_code}"
+
+        mock_client.assert_not_called()
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 5. Communication history

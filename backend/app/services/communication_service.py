@@ -328,8 +328,17 @@ def send_lead_whatsapp(
     # 4. Idempotency check
     existing = _get_or_check_duplicate(db, idempotency_key)
     if existing:
-        logger.info("WHATSAPP_DUPLICATE_PREVENTED | key=%s | log_id=%d", idempotency_key, existing.id)
-        return existing.status == "SENT", existing, (
+        logger.info("WHATSAPP_DUPLICATE_PREVENTED | key=%s | log_id=%d | status=%s", idempotency_key, existing.id, existing.status)
+        if existing.status in ("SENT", "DELIVERED"):
+            return True, existing, (
+                f"This message was already submitted (log #{existing.id}, status: {existing.status})."
+            )
+        if existing.status == "FAILED":
+            return False, existing, (
+                f"This message was already submitted (log #{existing.id}, status: FAILED). "
+                "Use the Retry action on the failed log entry to resend."
+            )
+        return False, existing, (
             f"This message was already submitted (log #{existing.id}, status: {existing.status})."
         )
 
@@ -360,6 +369,84 @@ def send_lead_whatsapp(
         )
     else:
         return False, log, err or "WhatsApp delivery failed."
+
+
+def retry_lead_whatsapp(
+    db: Session,
+    lead: Lead,
+    log_id: int,
+) -> Tuple[bool, Optional[CommunicationLog], str, str]:
+    """
+    Explicitly retry a definitively FAILED outbound WhatsApp communication log.
+
+    Preserves idempotency and duplicate-send protection:
+    - Only entries with status == "FAILED" may be retried.
+    - SENT, DELIVERED, PENDING, UNKNOWN, and RECEIVED are rejected with "CONFLICT".
+    - Updates the same log row to PENDING before sending so concurrent retries cannot
+      double-send, and increments message_metadata["retry_count"].
+
+    Returns (success, log, human_message, outcome) where outcome is one of:
+      "SENT" | "FAILED" | "UNKNOWN" | "NOT_FOUND" | "CONFLICT" | "INVALID"
+    """
+    log = (
+        db.query(CommunicationLog)
+        .filter(
+            CommunicationLog.id == log_id,
+            CommunicationLog.lead_id == lead.id,
+            CommunicationLog.channel == "whatsapp",
+            CommunicationLog.direction == "OUTBOUND",
+        )
+        .first()
+    )
+    if not log:
+        return False, None, f"WhatsApp communication log #{log_id} not found for this lead.", "NOT_FOUND"
+
+    if log.status != "FAILED":
+        logger.info("WHATSAPP_RETRY_REJECTED | log_id=%d | status=%s", log.id, log.status)
+        return False, log, (
+            f"Only FAILED WhatsApp messages can be retried (log #{log.id} is currently {log.status})."
+        ), "CONFLICT"
+
+    phone, phone_err = normalize_phone(log.recipient or "")
+    if not phone:
+        return False, log, phone_err or "Invalid recipient phone number.", "INVALID"
+
+    body = (log.body or "").strip()
+    if not body:
+        return False, log, "Cannot retry an empty WhatsApp message.", "INVALID"
+
+    # Transition to PENDING and commit before calling bridge to guard against concurrent retries
+    meta = dict(log.message_metadata) if isinstance(log.message_metadata, dict) else {}
+    meta["retry_count"] = int(meta.get("retry_count", 0)) + 1
+    meta["last_retry_at"] = get_utc_now().isoformat()
+    log.message_metadata = meta
+    log.status = "PENDING"
+    log.failure_reason = None
+    log.updated_at = get_utc_now()
+    db.commit()
+    db.refresh(log)
+
+    logger.info("WHATSAPP_RETRY_STARTED | log_id=%d | attempt=%d", log.id, meta["retry_count"])
+    success, msg_id, err, final_status = send_whatsapp(phone, body)
+
+    _update_log(
+        db,
+        log,
+        status=final_status,
+        provider_message_id=msg_id,
+        failure_reason=err if not success else None,
+        sent_at=get_utc_now() if final_status == "SENT" else None,
+    )
+
+    if final_status == "SENT":
+        return True, log, f"WhatsApp message sent successfully to {phone}.", "SENT"
+    elif final_status == "UNKNOWN":
+        return False, log, (
+            err or "The request to the WhatsApp bridge timed out. "
+            "The message status is uncertain — do NOT retry automatically."
+        ), "UNKNOWN"
+    else:
+        return False, log, err or "WhatsApp delivery failed.", "FAILED"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
