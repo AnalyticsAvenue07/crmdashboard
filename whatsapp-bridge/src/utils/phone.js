@@ -62,6 +62,17 @@ export function normalizePhone(raw) {
 }
 
 /**
+ * Validate a WhatsApp user JID (<7-15 digits>@s.whatsapp.net).
+ * Rejects group JIDs, malformed strings, leading '+', and out-of-range lengths.
+ *
+ * @param {string} jid
+ * @returns {boolean}
+ */
+export function isValidUserJid(jid) {
+  return typeof jid === 'string' && /^\d{7,15}@s\.whatsapp\.net$/.test(jid);
+}
+
+/**
  * Convert an E.164 phone number to a WhatsApp JID (JabberID).
  * Baileys uses the format: <digits>@s.whatsapp.net
  * The leading '+' must be stripped.
@@ -70,7 +81,13 @@ export function normalizePhone(raw) {
  * @returns {string}     — WhatsApp JID (e.g. "919876543210@s.whatsapp.net")
  */
 export function toWhatsAppJid(e164) {
-  // Strip the leading '+' and any residual non-digits
-  const digits = e164.replace(/\D/g, '');
+  if (!e164 || typeof e164 !== 'string') {
+    throw new Error('Cannot construct WhatsApp JID: phone number is missing.');
+  }
+  const stripped = stripFormatting(e164);
+  if (!/^\+?\d{7,15}$/.test(stripped)) {
+    throw new Error('Cannot construct WhatsApp JID: phone number must contain 7 to 15 digits.');
+  }
+  const digits = stripped.replace(/\D/g, '');
   return `${digits}@s.whatsapp.net`;
 }

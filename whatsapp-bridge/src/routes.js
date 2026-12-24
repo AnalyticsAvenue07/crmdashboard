@@ -15,7 +15,7 @@
 
 import { Router } from 'express';
 import { requireApiKey } from './middleware/authMiddleware.js';
-import { normalizePhone, toWhatsAppJid } from './utils/phone.js';
+import { normalizePhone, toWhatsAppJid, isValidUserJid } from './utils/phone.js';
 import {
   sendMessage,
   getConnectionState,
@@ -66,33 +66,65 @@ router.post('/send', requireApiKey(), async (req, res) => {
     });
   }
 
-  const { connected, state } = getConnectionState();
-  if (!connected) {
+  const { connected, authenticated, socketReady, state } = getConnectionState();
+  const isReady = connected && (socketReady === undefined ? true : Boolean(socketReady));
+  if (!isReady) {
     const reason =
       state === 'qr_pending'
         ? 'WhatsApp requires authentication. Scan the QR code first.'
         : state === 'logged_out'
         ? 'WhatsApp session is logged out. Re-authentication required.'
+        : state === 'connecting' || state === 'initializing'
+        ? `WhatsApp is currently ${state}. Please wait until the connection is open.`
+        : authenticated && !isReady
+        ? 'WhatsApp session is authenticated, but the socket is not currently ready to send.'
         : 'WhatsApp is not connected. Service may be initializing.';
-    return res.status(503).json({ success: false, error: reason });
+    return res.status(503).json({
+      success: false,
+      error: reason,
+      errorCategory: 'unavailable',
+    });
   }
 
-  const jid = toWhatsAppJid(normalized);
+  let jid;
+  try {
+    jid = toWhatsAppJid(normalized);
+  } catch (err) {
+    return res.status(400).json({
+      success: false,
+      error: err.message || 'Invalid recipient phone number.',
+      errorCategory: 'invalid_recipient',
+    });
+  }
+  if (!isValidUserJid(jid)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Invalid recipient JID format.',
+      errorCategory: 'invalid_recipient',
+    });
+  }
   logger.info({ jidLen: jid.length }, 'WA_SEND_REQUEST');
 
   const result = await sendMessage(jid, message.trim());
 
   if (!result.success) {
-    const isConnectivityError =
+    const fallbackIsConnectivity =
       result.error?.includes('not connected') ||
       result.error?.includes('not authenticated') ||
-      result.error?.includes('logged out');
+      result.error?.includes('logged out') ||
+      result.error?.includes('socket is not open');
 
-    const statusCode = isConnectivityError ? 503 : 500;
-    logger.warn({ statusCode }, 'WA_SEND_FAILED');
+    const statusCode = typeof result.httpStatus === 'number'
+      ? result.httpStatus
+      : (fallbackIsConnectivity ? 503 : 500);
+    const errorCategory = result.errorCategory
+      || (fallbackIsConnectivity ? 'unavailable' : 'unknown');
+
+    logger.warn({ statusCode, errorCategory }, 'WA_SEND_FAILED');
     return res.status(statusCode).json({
       success: false,
       error: result.error || 'Failed to send WhatsApp message.',
+      errorCategory,
     });
   }
 
@@ -112,12 +144,15 @@ router.post('/send', requireApiKey(), async (req, res) => {
  * stays decoupled from WhatsApp authentication/connection state.
  */
 router.get('/health', requireApiKey({ requireAuth: false }), (req, res) => {
-  const { connected, authenticated, state, recoveryRequired } = getConnectionState();
+  const { connected, authenticated, socketReady, wsReadyState, state, recoveryRequired } = getConnectionState();
+  const isReady = Boolean(socketReady !== undefined ? socketReady : connected);
   return res.status(200).json({
     success: true,
     service: 'whatsapp-bridge',
-    connected,
-    authenticated,
+    connected: Boolean(connected),
+    authenticated: Boolean(authenticated),
+    socketReady: isReady,
+    wsReadyState: wsReadyState ?? null,
     state,
     recoveryRequired: Boolean(recoveryRequired),
   });
@@ -131,6 +166,8 @@ router.get('/status', requireApiKey(), (req, res) => {
   const {
     connected,
     authenticated,
+    socketReady,
+    wsReadyState,
     state,
     qrAvailable,
     qrExpired,
@@ -159,6 +196,8 @@ router.get('/status', requireApiKey(), (req, res) => {
       description: stateDescriptions[state] || 'Unknown state.',
       connected,
       authenticated,
+      socketReady: Boolean(socketReady !== undefined ? socketReady : connected),
+      wsReadyState: wsReadyState ?? null,
       qrRequired: state === 'qr_pending',
       qrAvailable,
       qrExpired: Boolean(qrExpired),

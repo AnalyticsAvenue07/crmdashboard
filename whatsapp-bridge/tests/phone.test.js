@@ -1,7 +1,7 @@
 /**
  * phone.test.js — Tests for phone number normalization and JID conversion.
  */
-import { normalizePhone, toWhatsAppJid } from '../src/utils/phone.js';
+import { normalizePhone, toWhatsAppJid, isValidUserJid } from '../src/utils/phone.js';
 
 describe('normalizePhone', () => {
   test('accepts E.164 format', () => {
@@ -66,5 +66,27 @@ describe('toWhatsAppJid', () => {
 
   test('handles number without + already', () => {
     expect(toWhatsAppJid('919876543210')).toBe('919876543210@s.whatsapp.net');
+  });
+
+  test('throws for invalid phone lengths or non-digits', () => {
+    expect(() => toWhatsAppJid('')).toThrow();
+    expect(() => toWhatsAppJid('+12345')).toThrow();
+    expect(() => toWhatsAppJid('not-a-number')).toThrow();
+    expect(() => toWhatsAppJid('+1234567890123456')).toThrow();
+  });
+});
+
+describe('isValidUserJid', () => {
+  test('accepts valid individual user JIDs', () => {
+    expect(isValidUserJid('919876543210@s.whatsapp.net')).toBe(true);
+    expect(isValidUserJid('12025550123@s.whatsapp.net')).toBe(true);
+  });
+
+  test('rejects group, leading +, short, or malformed JIDs', () => {
+    expect(isValidUserJid('120363012345@g.us')).toBe(false);
+    expect(isValidUserJid('+919876543210@s.whatsapp.net')).toBe(false);
+    expect(isValidUserJid('12345@s.whatsapp.net')).toBe(false);
+    expect(isValidUserJid('919876543210')).toBe(false);
+    expect(isValidUserJid(null)).toBe(false);
   });
 });

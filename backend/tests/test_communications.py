@@ -754,6 +754,81 @@ class TestWhatsAppService:
 
         mock_client.assert_not_called()
 
+    @patch("app.services.whatsapp_service.httpx.Client")
+    @patch("app.services.whatsapp_service.settings")
+    def test_bridge_status_mapping_404_429_504_500(self, mock_settings, mock_client, db_session, lead_with_email):
+        mock_settings.WHATSAPP_BRIDGE_URL = "http://whatsapp-bridge:3001"
+        mock_settings.WHATSAPP_BRIDGE_SEND_ENDPOINT = "/send"
+        mock_settings.WHATSAPP_BRIDGE_API_KEY = ""
+        mock_settings.WHATSAPP_BRIDGE_HEADER_NAME = "Authorization"
+        mock_settings.WHATSAPP_BRIDGE_PAYLOAD_PHONE_KEY = "to"
+        mock_settings.WHATSAPP_BRIDGE_PAYLOAD_MESSAGE_KEY = "message"
+
+        client_instance = MagicMock()
+        mock_client.return_value.__enter__ = MagicMock(return_value=client_instance)
+        mock_client.return_value.__exit__ = MagicMock(return_value=False)
+
+        cases = [
+            (404, "Recipient not registered", "FAILED"),
+            (429, "rate-overlimit", "FAILED"),
+            (504, "Timed Out", "UNKNOWN"),
+            (500, "Unexpected error", "UNKNOWN"),
+        ]
+        for code, err_text, expected_status in cases:
+            resp = MagicMock()
+            resp.status_code = code
+            resp.json.return_value = {"success": False, "error": err_text}
+            client_instance.post.return_value = resp
+            ok, log, msg = send_lead_whatsapp(db_session, lead_with_email, f"Msg {code}", _ikey())
+            assert ok is False
+            assert log.status == expected_status, f"HTTP {code} expected {expected_status}, got {log.status}"
+            if expected_status == "UNKNOWN":
+                assert "do not retry" in msg.lower()
+
+    @patch("app.services.whatsapp_service.httpx.Client")
+    @patch("app.services.whatsapp_service.settings")
+    def test_health_check_distinguishes_authenticated_from_socket_ready(self, mock_settings, mock_client):
+        from app.services.whatsapp_service import check_bridge_connectivity
+
+        mock_settings.WHATSAPP_BRIDGE_URL = "http://whatsapp-bridge:3001"
+        mock_settings.WHATSAPP_BRIDGE_HEALTH_ENDPOINT = "/health"
+        mock_settings.WHATSAPP_BRIDGE_API_KEY = ""
+        mock_settings.WHATSAPP_BRIDGE_HEADER_NAME = "Authorization"
+
+        client_instance = MagicMock()
+        mock_client.return_value.__enter__ = MagicMock(return_value=client_instance)
+        mock_client.return_value.__exit__ = MagicMock(return_value=False)
+
+        # Authenticated session, but socket not ready
+        degraded_resp = MagicMock()
+        degraded_resp.status_code = 200
+        degraded_resp.json.return_value = {
+            "success": True,
+            "state": "connected",
+            "authenticated": True,
+            "connected": False,
+            "socketReady": False,
+        }
+        client_instance.get.return_value = degraded_resp
+        ok, detail = check_bridge_connectivity()
+        assert ok is False
+        assert "socket not ready" in detail.lower()
+
+        # Ready socket
+        ready_resp = MagicMock()
+        ready_resp.status_code = 200
+        ready_resp.json.return_value = {
+            "success": True,
+            "state": "connected",
+            "authenticated": True,
+            "connected": True,
+            "socketReady": True,
+        }
+        client_instance.get.return_value = ready_resp
+        ok2, detail2 = check_bridge_connectivity()
+        assert ok2 is True
+        assert "socket ready" in detail2.lower()
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 5. Communication history

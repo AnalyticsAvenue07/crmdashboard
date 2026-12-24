@@ -175,3 +175,114 @@ describe('whatsapp.js lifecycle & recovery', () => {
     expect(active.end).toHaveBeenCalled();
   });
 });
+
+describe('whatsapp.js sendMessage, readiness & error classification', () => {
+  test('extractSafeErrorDetails extracts Boom metadata without leaking secrets', () => {
+    const err = new Error('bad-request');
+    err.isBoom = true;
+    err.output = { statusCode: 500 };
+    err.data = { code: 400, text: 'bad-request', creds: 'SUPER_SECRET', message: 'PRIVATE_MSG' };
+
+    const details = wa.extractSafeErrorDetails(err);
+    expect(details.errMessage).toBe('bad-request');
+    expect(details.isBoom).toBe(true);
+    expect(details.boomStatusCode).toBe(500);
+    expect(details.errData).toEqual({ code: 400, text: 'bad-request' });
+    expect(JSON.stringify(details)).not.toContain('SUPER_SECRET');
+    expect(JSON.stringify(details)).not.toContain('PRIVATE_MSG');
+  });
+
+  test('classifySendError maps Baileys assertNodeErrorFree bad-request to 400', () => {
+    const err = new Error('bad-request');
+    err.isBoom = true;
+    err.output = { statusCode: 500 };
+    err.data = 400; // Baileys passes { data: +errNode.attrs.code }
+
+    const classified = wa.classifySendError(err);
+    expect(classified.httpStatus).toBe(400);
+    expect(classified.errorCategory).toBe('bad_request');
+    expect(classified.code).toBe(400);
+  });
+
+  test('classifySendError maps invalid recipient, rate limit, unavailable, timeout and unknown', () => {
+    const notFound = Object.assign(new Error('item-not-found'), { isBoom: true, data: 404, output: { statusCode: 500 } });
+    expect(wa.classifySendError(notFound)).toMatchObject({ httpStatus: 400, errorCategory: 'invalid_recipient' });
+
+    const rateLimit = Object.assign(new Error('rate-overlimit'), { isBoom: true, data: 429, output: { statusCode: 500 } });
+    expect(wa.classifySendError(rateLimit)).toMatchObject({ httpStatus: 429, errorCategory: 'rate_limit' });
+
+    const closed = Object.assign(new Error('Connection Closed'), { isBoom: true, output: { statusCode: 428 } });
+    expect(wa.classifySendError(closed)).toMatchObject({ httpStatus: 503, errorCategory: 'unavailable' });
+
+    const timeout = Object.assign(new Error('Timed Out'), { isBoom: true, output: { statusCode: 408 } });
+    expect(wa.classifySendError(timeout)).toMatchObject({ httpStatus: 504, errorCategory: 'unknown' });
+
+    const unknown = new Error('Unexpected protocol frame');
+    expect(wa.classifySendError(unknown)).toMatchObject({ httpStatus: 500, errorCategory: 'unknown' });
+  });
+
+  test('sendMessage rejects disconnected socket with 503', async () => {
+    const res = await wa.sendMessage('919876543210@s.whatsapp.net', 'Hello');
+    expect(res.success).toBe(false);
+    expect(res.httpStatus).toBe(503);
+    expect(res.errorCategory).toBe('unavailable');
+  });
+
+  test('sendMessage rejects closed underlying WebSocket even when state is connected', async () => {
+    await wa.resetWhatsAppSession();
+    const active = createdSockets[createdSockets.length - 1];
+    active.ws.readyState = 3; // CLOSED
+    active.ev.emit('connection.update', { connection: 'open' });
+
+    const state = wa.getConnectionState();
+    expect(state.authenticated).toBe(true);
+    expect(state.socketReady).toBe(false);
+    expect(state.connected).toBe(false);
+
+    const res = await wa.sendMessage('919876543210@s.whatsapp.net', 'Hello');
+    expect(res.success).toBe(false);
+    expect(res.httpStatus).toBe(503);
+    expect(res.errorCategory).toBe('unavailable');
+    expect(active.sendMessage).not.toHaveBeenCalled();
+
+    active.ws.readyState = 1; // OPEN
+    expect(wa.getConnectionState().socketReady).toBe(true);
+  });
+
+  test('sendMessage rejects invalid JID and sends exact text payload when ready', async () => {
+    const active = createdSockets[createdSockets.length - 1];
+    active.ws.readyState = 1;
+
+    const badJidRes = await wa.sendMessage('120363012345@g.us', 'Hello');
+    expect(badJidRes.success).toBe(false);
+    expect(badJidRes.httpStatus).toBe(400);
+    expect(badJidRes.errorCategory).toBe('invalid_recipient');
+    expect(active.sendMessage).not.toHaveBeenCalled();
+
+    const okRes = await wa.sendMessage('919876543210@s.whatsapp.net', '  Hello world  ');
+    expect(okRes.success).toBe(true);
+    expect(okRes.messageId).toBe('MSG-123');
+    expect(active.sendMessage).toHaveBeenCalledWith(
+      '919876543210@s.whatsapp.net',
+      { text: 'Hello world' },
+    );
+  });
+
+  test('sendMessage returns classified 400 when Baileys throws bad-request Boom error', async () => {
+    const active = createdSockets[createdSockets.length - 1];
+    active.ws.readyState = 1;
+    const boomErr = Object.assign(new Error('bad-request'), {
+      isBoom: true,
+      output: { statusCode: 500 },
+      data: 400,
+    });
+    active.sendMessage.mockRejectedValueOnce(boomErr);
+
+    const res = await wa.sendMessage('919876543210@s.whatsapp.net', 'Hello');
+    expect(res.success).toBe(false);
+    expect(res.httpStatus).toBe(400);
+    expect(res.errorCategory).toBe('bad_request');
+    expect(res.error).toContain('bad-request');
+    expect(res.error).toContain('400');
+  });
+});

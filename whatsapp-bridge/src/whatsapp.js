@@ -25,6 +25,7 @@ import {
 } from '@whiskeysockets/baileys';
 import { Boom } from '@hapi/boom';
 import logger from './utils/logger.js';
+import { isValidUserJid } from './utils/phone.js';
 import { forwardInboundMessage } from './inboundForwarder.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -157,6 +158,135 @@ function _hashJid(jid) {
   return crypto.createHash('sha256').update(jid).digest('hex').slice(0, 8);
 }
 
+const WS_OPEN_STATE = 1;
+
+/**
+ * Inspect the active socket's underlying WebSocket readiness.
+ * When ws.readyState is absent (e.g. minimal unit-test mocks), assume usable
+ * if the socket object itself exists and connectionState is 'connected'.
+ */
+function getSocketReadiness() {
+  const hasSocket = sock !== null;
+  const rawReadyState = sock?.ws?.readyState;
+  const wsReadyState = typeof rawReadyState === 'number' ? rawReadyState : null;
+  const socketOpen = hasSocket && (wsReadyState === null || wsReadyState === WS_OPEN_STATE);
+  const hasAuthUser = !sock?.user || Boolean(sock.user.id);
+  const authenticated = connectionState === 'connected' && hasAuthUser;
+  const socketReady = authenticated && socketOpen;
+  return { hasSocket, wsReadyState, socketOpen, authenticated, socketReady };
+}
+
+/**
+ * Extract safe diagnostic fields from a Baileys/Boom error without exposing
+ * credentials, message contents, raw JIDs, or session keys.
+ */
+export function extractSafeErrorDetails(err) {
+  if (!err) {
+    return {
+      errName: 'UnknownError',
+      errMessage: 'Unknown error',
+      isBoom: false,
+      boomStatusCode: null,
+      errData: null,
+      stack: null,
+    };
+  }
+
+  const errName = typeof err.name === 'string' ? err.name : typeof err;
+  const rawMessage = typeof err.message === 'string' ? err.message : String(err);
+  const errMessage = rawMessage.slice(0, 300);
+  const isBoom = Boolean(err.isBoom);
+  const boomStatusCode = typeof err.output?.statusCode === 'number'
+    ? err.output.statusCode
+    : null;
+
+  let errData = null;
+  if (
+    typeof err.data === 'number'
+    || typeof err.data === 'string'
+    || typeof err.data === 'boolean'
+  ) {
+    errData = typeof err.data === 'string' ? err.data.slice(0, 120) : err.data;
+  } else if (err.data && typeof err.data === 'object') {
+    const safeObj = {};
+    for (const key of ['code', 'status', 'statusCode', 'text', 'reason', 'tag']) {
+      const val = err.data[key];
+      if (typeof val === 'number' || typeof val === 'string' || typeof val === 'boolean') {
+        safeObj[key] = typeof val === 'string' ? val.slice(0, 120) : val;
+      }
+    }
+    if (Object.keys(safeObj).length > 0) {
+      errData = safeObj;
+    }
+  }
+
+  const stack = typeof err.stack === 'string'
+    ? err.stack.split('\n').slice(0, 6).join('\n').slice(0, 800)
+    : null;
+
+  return { errName, errMessage, isBoom, boomStatusCode, errData, stack };
+}
+
+/**
+ * Map a Baileys send error to an HTTP status code and category so the backend
+ * can distinguish invalid/rejected requests, unavailable sockets, rate limits,
+ * and genuinely unknown delivery outcomes.
+ */
+export function classifySendError(err) {
+  const details = extractSafeErrorDetails(err);
+  const msg = details.errMessage.toLowerCase();
+  const dataCode = typeof details.errData === 'number'
+    ? details.errData
+    : (typeof details.errData?.code === 'number' ? details.errData.code : null);
+  const boomCode = details.boomStatusCode;
+  // Baileys assertNodeErrorFree passes `{ data: +errNode.attrs.code }` to Boom,
+  // leaving boom.output.statusCode at Boom's default 500. Prefer explicit dataCode
+  // when boomCode is missing or defaulted to 500.
+  const effectiveCode = dataCode && (!boomCode || boomCode === 500)
+    ? dataCode
+    : (boomCode || dataCode || null);
+
+  if (
+    effectiveCode === 429
+    || /rate[- ]?limit|overlimit|too many requests/.test(msg)
+  ) {
+    return { httpStatus: 429, errorCategory: 'rate_limit', code: effectiveCode || 429, details };
+  }
+
+  if (
+    effectiveCode === 401
+    || effectiveCode === 428
+    || effectiveCode === 503
+    || effectiveCode === 515
+    || /connection closed|not connected|not authenticated|logged out|stream errored|restart required/.test(msg)
+  ) {
+    return { httpStatus: 503, errorCategory: 'unavailable', code: effectiveCode || 503, details };
+  }
+
+  if (
+    effectiveCode === 408
+    || /timed? ?out|timeout/.test(msg)
+  ) {
+    return { httpStatus: 504, errorCategory: 'unknown', code: effectiveCode || 408, details };
+  }
+
+  if (
+    effectiveCode === 400
+    || effectiveCode === 404
+    || effectiveCode === 406
+    || effectiveCode === 422
+    || /bad-request|item-not-found|not-acceptable|invalid (recipient|jid)|not registered/.test(msg)
+  ) {
+    const errorCategory =
+      effectiveCode === 404 || /item-not-found|not registered|invalid (recipient|jid)/.test(msg)
+        ? 'invalid_recipient'
+        : 'bad_request';
+    return { httpStatus: 400, errorCategory, code: effectiveCode || 400, details };
+  }
+
+  return { httpStatus: 500, errorCategory: 'unknown', code: effectiveCode, details };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // State accessors
 // ─────────────────────────────────────────────────────────────────────────────
@@ -165,6 +295,7 @@ export function getConnectionState() {
   const hasQr = connectionState === 'qr_pending' && currentQr !== null;
   const expired = hasQr && isQrExpired();
   const qrAvailable = hasQr && !expired;
+  const { socketReady, authenticated, wsReadyState } = getSocketReadiness();
 
   return {
     state: connectionState,
@@ -172,8 +303,10 @@ export function getConnectionState() {
     qrExpired: expired,
     qrGeneratedAt: qrGeneratedAt ? new Date(qrGeneratedAt).toISOString() : null,
     qrExpiresAt: qrGeneratedAt ? new Date(qrGeneratedAt + QR_EXPIRATION_MS).toISOString() : null,
-    connected: connectionState === 'connected',
-    authenticated: connectionState === 'connected',
+    connected: socketReady,
+    authenticated,
+    socketReady,
+    wsReadyState,
     recoveryRequired: connectionState === 'logged_out',
     lastDisconnectCode,
   };
@@ -317,8 +450,16 @@ export async function initializeWhatsApp(callbacks = {}) {
         const isLoggedOut = statusCode === DisconnectReason.loggedOut;
         const isRestartRequired = statusCode === DisconnectReason.restartRequired;
 
+        const disconnectErrDetails = extractSafeErrorDetails(lastDisconnect?.error);
         logger.info(
-          { statusCode, isLoggedOut, isRestartRequired },
+          {
+            statusCode,
+            isLoggedOut,
+            isRestartRequired,
+            errName: disconnectErrDetails.errName,
+            errMessage: disconnectErrDetails.errMessage,
+            errData: disconnectErrDetails.errData,
+          },
           'WA_CONNECTION_CLOSED',
         );
 
@@ -511,26 +652,50 @@ export async function resetWhatsAppSession() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function sendMessage(jid, message) {
-  if (connectionState !== 'connected' || !sock) {
+  const readiness = getSocketReadiness();
+  if (connectionState !== 'connected' || !sock || !readiness.socketReady) {
     const reason =
       connectionState === 'qr_pending'
         ? 'WhatsApp is not authenticated. Please scan the QR code.'
         : connectionState === 'logged_out'
         ? 'WhatsApp session is logged out. Re-authentication required.'
+        : !readiness.authenticated && connectionState === 'connected'
+        ? 'WhatsApp session is authenticated state mismatch — socket user is not ready.'
+        : !readiness.socketOpen && connectionState === 'connected'
+        ? `WhatsApp socket is not open (wsReadyState: ${readiness.wsReadyState}).`
         : `WhatsApp is not connected (state: ${connectionState}).`;
-    return { success: false, messageId: null, error: reason };
-  }
-
-  if (!isJidUser(jid)) {
     return {
       success: false,
       messageId: null,
-      error: `Invalid recipient JID: "${jid}". Group JIDs are not supported.`,
+      error: reason,
+      errorCategory: 'unavailable',
+      httpStatus: 503,
+    };
+  }
+
+  if (!isJidUser(jid) || !isValidUserJid(jid)) {
+    return {
+      success: false,
+      messageId: null,
+      error: 'Invalid recipient JID format. Only individual WhatsApp user numbers are supported.',
+      errorCategory: 'invalid_recipient',
+      httpStatus: 400,
+    };
+  }
+
+  const trimmedMessage = typeof message === 'string' ? message.trim() : '';
+  if (!trimmedMessage) {
+    return {
+      success: false,
+      messageId: null,
+      error: 'Message body cannot be empty.',
+      errorCategory: 'bad_request',
+      httpStatus: 400,
     };
   }
 
   try {
-    const result = await sock.sendMessage(jid, { text: message });
+    const result = await sock.sendMessage(jid, { text: trimmedMessage });
     const messageId = result?.key?.id || null;
 
     if (!messageId) {
@@ -538,13 +703,31 @@ export async function sendMessage(jid, message) {
     }
 
     logger.info({ jidHash: _hashJid(jid), messageId }, 'WA_MESSAGE_SENT');
-    return { success: true, messageId, error: null };
+    return { success: true, messageId, error: null, errorCategory: null, httpStatus: 200 };
   } catch (err) {
-    logger.error({ jidHash: _hashJid(jid), err: err.message }, 'WA_SEND_ERROR');
+    const { httpStatus, errorCategory, code, details } = classifySendError(err);
+    logger.error(
+      {
+        jidHash: _hashJid(jid),
+        err: details.errMessage,
+        errName: details.errName,
+        isBoom: details.isBoom,
+        boomStatusCode: details.boomStatusCode,
+        errData: details.errData,
+        errorCategory,
+        httpStatus,
+        code,
+        stack: details.stack,
+      },
+      'WA_SEND_ERROR',
+    );
+    const codeSuffix = code ? ` (code: ${code})` : '';
     return {
       success: false,
       messageId: null,
-      error: `Failed to send WhatsApp message: ${err.message}`,
+      error: `Failed to send WhatsApp message: ${details.errMessage}${codeSuffix}`,
+      errorCategory,
+      httpStatus,
     };
   }
 }

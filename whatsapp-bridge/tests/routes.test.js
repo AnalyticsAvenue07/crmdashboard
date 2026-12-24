@@ -107,6 +107,25 @@ describe('GET /health', () => {
     const res = await fetch(`${baseUrl}/health`);
     expect(res.status).toBe(200);
   });
+
+  test('distinguishes authenticated session from usable socketReady state', async () => {
+    mockGetConnectionState.mockReturnValue({
+      state: 'connected',
+      connected: false,
+      authenticated: true,
+      socketReady: false,
+      wsReadyState: 3,
+      qrAvailable: false,
+    });
+
+    const res = await fetch(`${baseUrl}/health`);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.authenticated).toBe(true);
+    expect(body.socketReady).toBe(false);
+    expect(body.connected).toBe(false);
+    expect(body.wsReadyState).toBe(3);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -314,6 +333,70 @@ describe('POST /send', () => {
     expect(res.status).toBe(500);
     const body = await res.json();
     expect(body.success).toBe(false);
+  });
+
+  test('preserves classified httpStatus and errorCategory from sendMessage', async () => {
+    mockSendMessage.mockResolvedValueOnce({
+      success: false,
+      messageId: null,
+      error: 'Failed to send WhatsApp message: bad-request (code: 400)',
+      errorCategory: 'bad_request',
+      httpStatus: 400,
+    });
+    const r400 = await fetch(`${baseUrl}/send`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ to: '+919876543210', message: 'Hello' }),
+    });
+    expect(r400.status).toBe(400);
+    expect((await r400.json()).errorCategory).toBe('bad_request');
+
+    mockSendMessage.mockResolvedValueOnce({
+      success: false,
+      messageId: null,
+      error: 'Failed to send WhatsApp message: rate-overlimit (code: 429)',
+      errorCategory: 'rate_limit',
+      httpStatus: 429,
+    });
+    const r429 = await fetch(`${baseUrl}/send`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ to: '+919876543210', message: 'Hello' }),
+    });
+    expect(r429.status).toBe(429);
+    expect((await r429.json()).errorCategory).toBe('rate_limit');
+
+    mockSendMessage.mockResolvedValueOnce({
+      success: false,
+      messageId: null,
+      error: 'Failed to send WhatsApp message: Timed Out (code: 408)',
+      errorCategory: 'unknown',
+      httpStatus: 504,
+    });
+    const r504 = await fetch(`${baseUrl}/send`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ to: '+919876543210', message: 'Hello' }),
+    });
+    expect(r504.status).toBe(504);
+    expect((await r504.json()).errorCategory).toBe('unknown');
+  });
+
+  test('returns 503 when authenticated but socketReady is false', async () => {
+    mockGetConnectionState.mockReturnValue({
+      state: 'connected',
+      connected: false,
+      authenticated: true,
+      socketReady: false,
+      qrAvailable: false,
+    });
+    const res = await fetch(`${baseUrl}/send`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ to: '+919876543210', message: 'Hello' }),
+    });
+    expect(res.status).toBe(503);
+    expect((await res.json()).errorCategory).toBe('unavailable');
   });
 
   test('accepts 10-digit Indian number', async () => {

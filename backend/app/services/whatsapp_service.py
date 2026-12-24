@@ -193,8 +193,8 @@ def send_whatsapp(
             )
             return True, msg_id, None, "SENT"
 
-        elif resp.status_code in (400, 422):
-            # Bridge-level validation error — treat as definitive failure
+        elif resp.status_code in (400, 404, 422):
+            # Bridge-level validation / invalid recipient / bad-request error — treat as definitive failure
             reason = _extract_error_reason(resp)
             logger.warning("WHATSAPP_BRIDGE_REJECTED | status=%d | reason=%s", resp.status_code, reason)
             return False, None, f"WhatsApp bridge rejected the message: {reason}", "FAILED"
@@ -203,15 +203,41 @@ def send_whatsapp(
             logger.error("WHATSAPP_AUTH_FAILED | status=%d", resp.status_code)
             return False, None, "WhatsApp bridge authentication failed.", "FAILED"
 
+        elif resp.status_code == 429:
+            reason = _extract_error_reason(resp)
+            logger.warning("WHATSAPP_RATE_LIMITED | status=429 | reason=%s", reason)
+            return False, None, f"WhatsApp bridge rate limit exceeded: {reason}", "FAILED"
+
         elif resp.status_code == 503:
             reason = _extract_error_reason(resp)
             logger.error("WHATSAPP_BRIDGE_UNAVAILABLE | status=503 | reason=%s", reason)
             return False, None, f"WhatsApp bridge unavailable: {reason}", "FAILED"
 
+        elif resp.status_code == 504:
+            reason = _extract_error_reason(resp)
+            logger.error("WHATSAPP_BRIDGE_TIMEOUT | status=504 | reason=%s", reason)
+            return (
+                False,
+                None,
+                (
+                    f"WhatsApp bridge timed out while sending ({reason}). "
+                    "The message may or may not have been delivered. Do not retry automatically."
+                ),
+                "UNKNOWN",
+            )
+
         else:
             reason = _extract_error_reason(resp)
             logger.error("WHATSAPP_BRIDGE_ERROR | status=%d | reason=%s", resp.status_code, reason)
-            return False, None, f"WhatsApp bridge returned an unexpected status: {resp.status_code}.", "UNKNOWN"
+            return (
+                False,
+                None,
+                (
+                    f"WhatsApp bridge returned an unexpected status: {resp.status_code}. "
+                    "The message outcome is unknown — do not retry automatically."
+                ),
+                "UNKNOWN",
+            )
 
     except httpx.TimeoutException:
         # IMPORTANT: timeout does NOT mean the message wasn't delivered.
@@ -262,6 +288,23 @@ def check_bridge_connectivity() -> Tuple[bool, str]:
         with httpx.Client(timeout=8) as client:
             resp = client.get(full_url, headers=headers)
         if resp.status_code < 400:
+            try:
+                data = resp.json()
+            except Exception:
+                data = None
+            if isinstance(data, dict) and ("socketReady" in data or "connected" in data or "state" in data):
+                state = data.get("state") or "unknown"
+                authenticated = bool(data.get("authenticated", False))
+                socket_ready = bool(
+                    data.get("socketReady")
+                    if "socketReady" in data
+                    else data.get("connected", False)
+                )
+                if socket_ready:
+                    return True, f"Bridge health check OK (state: {state}, socket ready)."
+                if authenticated and not socket_ready:
+                    return False, f"Bridge health check degraded (state: {state}, authenticated but socket not ready)."
+                return False, f"Bridge health check not ready (state: {state})."
             return True, f"Bridge health check OK (status {resp.status_code})."
         return False, f"Bridge health check returned status {resp.status_code}."
     except Exception as exc:
