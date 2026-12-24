@@ -58,10 +58,15 @@ server {
         try_files $uri $uri/ /index.html;
     }
 
+    # Docker embedded DNS resolver so Nginx refreshes upstream container IPs dynamically
+    # instead of caching stale IPs and returning 502 Bad Gateway after backend restarts.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+
     # Specialized Proxy for Export & Large File Downloads (PDF, DOCX, XLSX, CSV)
     # Disables buffering and compression to ensure deterministic binary stream delivery
     location /api/export/ {
-        proxy_pass http://backend:8000/api/export/;
+        set $backend_upstream http://backend:8000;
+        proxy_pass $backend_upstream;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -89,7 +94,8 @@ server {
 
     # Standard Backend API Proxy
     location /api/ {
-        proxy_pass http://backend:8000/api/;
+        set $backend_upstream http://backend:8000;
+        proxy_pass $backend_upstream;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

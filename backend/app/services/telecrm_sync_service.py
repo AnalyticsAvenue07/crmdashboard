@@ -21,7 +21,11 @@ logger = logging.getLogger("telecrm_analytics.sync")
 
 def generate_telecrm_campaign_id(campaign_name: str) -> str:
     clean_name = (campaign_name or "").strip()
-    if "Sep 01" in clean_name or "Sep 1" in clean_name:
+    clean_lower = clean_name.lower()
+    target_lower = (settings.TARGET_CAMPAIGN_NAME or "").strip().lower()
+    if clean_lower == "aa | lead | tn | genai + data analytics | sep 01" or (
+        target_lower and clean_lower == target_lower
+    ):
         return "camp_fb_sep01"
     digest = hashlib.sha256(clean_name.encode("utf-8")).hexdigest()[:10]
     return f"camp_fb_{digest}"

@@ -19,7 +19,8 @@ import { OrganicLeadsPage } from './components/OrganicLeadsPage';
 import { OrganicReconciliationPanel } from './components/OrganicReconciliationPanel';
 import { ExportButton } from './components/ExportButton';
 import { ToastContainer } from './components/Toast';
-import { ShieldCheck, Info, Sparkles, Calendar, Layers, Leaf } from 'lucide-react';
+import { notifyToast } from './services/exportService';
+import { ShieldCheck, Info, Sparkles, Calendar, Layers, Leaf, AlertTriangle, RefreshCw } from 'lucide-react';
 import { TOKENS, getPillStyle, PILL_BASE_CLASSES } from './tokens';
 
 
@@ -80,7 +81,13 @@ function DashboardContent() {
   });
 
   // Fetch dynamic list of Facebook campaigns from backend
-  const { data: campaignsData, isLoading: isCampaignsLoading } = useQuery({
+  const {
+    data: campaignsData,
+    isLoading: isCampaignsLoading,
+    isError: isCampaignsError,
+    error: campaignsError,
+    refetch: refetchCampaigns,
+  } = useQuery({
     queryKey: ['campaigns'],
     queryFn: api.getCampaigns,
   });
@@ -271,7 +278,13 @@ function DashboardContent() {
     refetchInterval: 15000,
   });
 
-  const { data: currentStatus, isLoading: isCurrentStatusLoading } = useQuery({
+  const {
+    data: currentStatus,
+    isLoading: isCurrentStatusLoading,
+    isError: isCurrentStatusError,
+    error: currentStatusError,
+    refetch: refetchCurrentStatus,
+  } = useQuery({
     queryKey: ['currentStatus', selectedCampaignId],
     queryFn: () => api.getCurrentStatus(selectedCampaignId),
     refetchInterval: 30000,
@@ -288,10 +301,24 @@ function DashboardContent() {
     enabled: activeNavTab === 'sync',
   });
 
-  const { data: summary, isLoading: isSummaryLoading, isFetching: isSummaryFetching } = useQuery({
+  const {
+    data: summary,
+    isLoading: isSummaryLoading,
+    isFetching: isSummaryFetching,
+    isError: isSummaryError,
+    error: summaryError,
+    refetch: refetchSummary,
+  } = useQuery({
     queryKey: ['summary', selectedCampaignId, startDate, endDate],
     queryFn: () => api.getSummary(selectedCampaignId, startDate, endDate),
   });
+
+  const isApiUnavailable = isCampaignsError || isSummaryError || isCurrentStatusError;
+  const apiErrorMessage =
+    (campaignsError as Error | null)?.message ||
+    (summaryError as Error | null)?.message ||
+    (currentStatusError as Error | null)?.message ||
+    'Unable to reach the backend API. Please verify the backend service is running.';
 
   const { data: createdOnCohorts } = useQuery({
     queryKey: ['createdOnCohorts', selectedCampaignId, startDate, endDate],
@@ -347,17 +374,26 @@ function DashboardContent() {
   // Mutations
   const syncMutation = useMutation({
     mutationFn: () => api.triggerSync(false),
-    onSuccess: () => {
+    onSuccess: (res) => {
+      if (res.status === 'BUSY') {
+        notifyToast('info', 'Sync Already Running', res.message);
+      } else {
+        notifyToast('success', 'TeleCRM Sync Started', res.message || 'Synchronization initiated.');
+      }
       setTimeout(() => {
         refetchSync();
         qc.invalidateQueries();
       }, 1200);
     },
+    onError: (err: Error) => {
+      notifyToast('error', 'TeleCRM Sync Failed', err.message || 'Unable to trigger synchronization.');
+    },
   });
 
   const organicSyncMutation = useMutation({
     mutationFn: () => api.triggerOrganicSync(false),
-    onSuccess: () => {
+    onSuccess: (res) => {
+      notifyToast('success', 'Organic Sync Started', res.message || 'Organic synchronization initiated.');
       setTimeout(() => {
         refetchOrganicSync();
         qc.invalidateQueries({ queryKey: ['organic-summary'] });
@@ -365,6 +401,9 @@ function DashboardContent() {
         qc.invalidateQueries({ queryKey: ['organic-status-distribution'] });
         qc.invalidateQueries({ queryKey: ['organic-reconciliation'] });
       }, 1200);
+    },
+    onError: (err: Error) => {
+      notifyToast('error', 'Organic Sync Failed', err.message || 'Unable to trigger organic synchronization.');
     },
   });
 
@@ -555,8 +594,34 @@ function DashboardContent() {
             </div>
           )}
 
+          {/* Backend API Unavailable banner */}
+          {isApiUnavailable && !isSummaryFetching && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-[6px] bg-[#1A1315] border border-[#F0655B]/40 text-xs">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="h-4 w-4 text-[#F0655B] shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-[#E8EAED]">Backend API Unavailable</p>
+                  <p className="text-[#8A8F9C] font-mono text-[11px]">{apiErrorMessage}</p>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  refetchCampaigns();
+                  refetchSummary();
+                  refetchCurrentStatus();
+                  refetchRecon();
+                  refetchSync();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#242938] hover:bg-[#2F364A] text-[#E8EAED] text-[11px] font-medium transition shrink-0 cursor-pointer"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Retry API
+              </button>
+            </div>
+          )}
+
           {/* Empty state when campaign has 0 leads */}
-          {selectedCampaign && selectedCampaign.lead_count === 0 && !isSummaryFetching && (
+          {!isApiUnavailable && selectedCampaign && selectedCampaign.lead_count === 0 && !isSummaryFetching && (
             <div className="p-8 text-center bg-[#12151D] border border-[#242938] rounded-[6px] text-[#8A8F9C] text-xs font-mono space-y-2">
               <p className="text-sm font-semibold text-[#E8EAED]">No synchronized leads found for this campaign.</p>
               <p>Click &quot;Sync Now&quot; in the top bar to synchronize leads from TeleCRM for this campaign.</p>
@@ -673,6 +738,16 @@ function DashboardContent() {
               data={currentStatus}
               onStatusClick={handleStatusCardClick}
               isLoading={isCurrentStatusLoading}
+              isError={isCurrentStatusError}
+              error={currentStatusError as Error | null}
+              isSyncing={syncMutation.isPending || syncStatus?.status === 'SYNCING'}
+              syncFailed={syncStatus?.status === 'FAILED'}
+              syncErrorMessage={syncStatus?.error_message}
+              onRetry={() => {
+                refetchCurrentStatus();
+                refetchSummary();
+                refetchCampaigns();
+              }}
               campaignId={selectedCampaignId}
             />
           )}

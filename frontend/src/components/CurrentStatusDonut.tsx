@@ -1,7 +1,7 @@
 import React from 'react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { CurrentStatusDistribution } from '../types/dashboard';
-import { PieChart as PieIcon, ShieldCheck } from 'lucide-react';
+import { PieChart as PieIcon, ShieldCheck, AlertTriangle, RefreshCw } from 'lucide-react';
 import { TOKENS, getStatusColor, getStatusSemanticType, getPillStyle, PILL_BASE_CLASSES } from '../tokens';
 import { ExportButton } from './ExportButton';
 
@@ -9,6 +9,12 @@ interface CurrentStatusDonutProps {
   data?: CurrentStatusDistribution;
   onStatusClick: (status: string) => void;
   isLoading?: boolean;
+  isError?: boolean;
+  error?: Error | null;
+  isSyncing?: boolean;
+  syncFailed?: boolean;
+  syncErrorMessage?: string | null;
+  onRetry?: () => void;
   campaignId?: string;
 }
 
@@ -16,6 +22,12 @@ export const CurrentStatusDonut: React.FC<CurrentStatusDonutProps> = ({
   data,
   onStatusClick,
   isLoading,
+  isError,
+  error,
+  isSyncing,
+  syncFailed,
+  syncErrorMessage,
+  onRetry,
   campaignId,
 }) => {
   if (isLoading) {
@@ -26,10 +38,54 @@ export const CurrentStatusDonut: React.FC<CurrentStatusDonutProps> = ({
     );
   }
 
-  if (!data || data.total_leads === 0) {
+  if (isError) {
     return (
-      <div className="h-72 rounded-[8px] bg-[#12151D] border border-[#242938] p-4 flex items-center justify-center text-[#565B68] text-xs">
-        No live lead data available.
+      <div className="h-72 rounded-[8px] bg-[#12151D] border border-[#F0655B]/40 p-6 flex flex-col items-center justify-center text-center space-y-2">
+        <AlertTriangle className="h-6 w-6 text-[#F0655B]" />
+        <p className="text-sm font-semibold text-[#E8EAED]">Unable to load live lead data from API.</p>
+        <p className="text-xs text-[#8A8F9C] font-mono max-w-md">
+          {error?.message || 'Backend API is temporarily unavailable. Check server health and retry.'}
+        </p>
+        {onRetry && (
+          <button
+            onClick={onRetry}
+            className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#1A1E29] hover:bg-[#242938] border border-[#242938] text-xs font-medium text-[#E8EAED] transition cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Retry
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  if (!data || data.total_leads === 0) {
+    if (isSyncing) {
+      return (
+        <div className="h-72 rounded-[8px] bg-[#12151D] border border-[#5B8DEF]/30 p-6 flex flex-col items-center justify-center text-center space-y-2">
+          <RefreshCw className="h-5 w-5 text-[#5B8DEF] animate-spin" />
+          <p className="text-sm font-semibold text-[#E8EAED]">TeleCRM sync is currently running...</p>
+          <p className="text-xs text-[#8A8F9C]">Lead status distribution will appear automatically once sync completes.</p>
+        </div>
+      );
+    }
+
+    if (syncFailed) {
+      return (
+        <div className="h-72 rounded-[8px] bg-[#12151D] border border-[#F0655B]/40 p-6 flex flex-col items-center justify-center text-center space-y-2">
+          <AlertTriangle className="h-6 w-6 text-[#F0655B]" />
+          <p className="text-sm font-semibold text-[#E8EAED]">Last TeleCRM sync failed.</p>
+          <p className="text-xs text-[#8A8F9C] font-mono max-w-md">
+            {syncErrorMessage || 'No leads are currently stored for this campaign. Review Sync Monitor logs and retry sync.'}
+          </p>
+        </div>
+      );
+    }
+
+    return (
+      <div className="h-72 rounded-[8px] bg-[#12151D] border border-[#242938] p-6 flex flex-col items-center justify-center text-center space-y-1.5 text-[#8A8F9C] text-xs">
+        <p className="text-sm font-semibold text-[#E8EAED]">No live lead data available for this campaign.</p>
+        <p className="text-xs text-[#565B68]">Run &quot;Sync TeleCRM&quot; or verify the selected campaign filter.</p>
       </div>
     );
   }
