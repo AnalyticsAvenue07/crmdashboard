@@ -411,6 +411,31 @@ describe('whatsapp.js sendMessage, readiness & error classification', () => {
     });
   });
 
+  test('sendMessage classifies assertSessions bad-request error with session_lookup_failed', async () => {
+    const active = createdSockets[createdSockets.length - 1];
+    active.ws.isOpen = true;
+    active.ws.readyState = undefined;
+    active.onWhatsApp.mockResolvedValueOnce([
+      { jid: '919876543210@s.whatsapp.net', exists: true, lid: '9876543210@lid' },
+    ]);
+    const sessionErr = Object.assign(new Error('bad-request'), {
+      isBoom: true,
+      output: { statusCode: 500 },
+      data: 400,
+      stack: 'Error: bad-request\n    at assertNodeErrorFree (generic-utils.js:46:15)\n    at query (socket.js:140:13)\n    at assertSessions (messages-send.js:176:28)',
+    });
+    active.sendMessage.mockRejectedValueOnce(sessionErr);
+
+    await fs.writeFile(path.join(tmpAuthDir, 'session-919876543210.0.json'), '{}', 'utf8');
+    const res = await wa.sendMessage('919876543210@s.whatsapp.net', 'Hello');
+    expect(res).toMatchObject({
+      success: false,
+      httpStatus: 400,
+      errorCategory: 'session_lookup_failed',
+      stage: 'session_lookup',
+    });
+  });
+
   test('detects Baileys WebSocketClient isOpen=false even when readyState is undefined', async () => {
     const active = createdSockets[createdSockets.length - 1];
     active.sendMessage.mockClear();

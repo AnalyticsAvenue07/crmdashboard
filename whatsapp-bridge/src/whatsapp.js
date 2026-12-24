@@ -272,6 +272,52 @@ function getSafeOwnIdentityMeta() {
 }
 
 /**
+ * Inspect whether Signal session files exist on disk using metadata only.
+ * Never reads file contents, cryptographic keys, JIDs, or phone numbers.
+ */
+async function getSafeSessionFileMeta(pnJid, lidJid) {
+  const empty = {
+    recipientPnSessionCount: null,
+    recipientLidSessionCount: null,
+    mePnSessionCount: null,
+    meLidSessionCount: null,
+  };
+  if (typeof jidDecode !== 'function') return empty;
+
+  const extractUser = (value) => {
+    if (!value || typeof value !== 'string') return null;
+    try {
+      return jidDecode(value)?.user || null;
+    } catch {
+      return null;
+    }
+  };
+
+  const pnUser = extractUser(pnJid);
+  const lidUser = extractUser(lidJid);
+  const mePnUser = extractUser(sock?.user?.id);
+  const meLidUser = extractUser(sock?.user?.lid);
+
+  const countForUser = (entries, user) => {
+    if (!user) return null;
+    const prefix = `session-${user}.`;
+    return entries.filter((name) => name.startsWith(prefix) && name.endsWith('.json')).length;
+  };
+
+  try {
+    const entries = await fs.readdir(AUTH_DIR);
+    return {
+      recipientPnSessionCount: countForUser(entries, pnUser),
+      recipientLidSessionCount: countForUser(entries, lidUser),
+      mePnSessionCount: countForUser(entries, mePnUser),
+      meLidSessionCount: countForUser(entries, meLidUser),
+    };
+  } catch {
+    return empty;
+  }
+}
+
+/**
  * Identify which outbound/lifecycle stage threw an error using stack frames.
  */
 export function detectSendStage(err, fallbackStage = 'send_message') {
@@ -896,6 +942,7 @@ export async function sendMessage(jid, message) {
 
   const jidHash = _hashJid(jid);
   let resolvedJid = jid;
+  let resolvedLid = null;
   let recipientVerified = false;
 
   // Verify recipient registration and resolve canonical WhatsApp JID via onWhatsApp()
@@ -980,13 +1027,15 @@ export async function sendMessage(jid, message) {
     }
 
     resolvedJid = match.jid;
+    resolvedLid = typeof match.lid === 'string' && match.lid ? match.lid : null;
     recipientVerified = true;
     logger.info(
       {
         jidHash,
         resolvedJidHash: _hashJid(resolvedJid),
         resolvedMatchesInput: resolvedJid === jid,
-        hasLid: Boolean(match.lid),
+        hasLid: Boolean(resolvedLid),
+        addressingMode: resolvedJid.endsWith('@lid') ? 'lid' : 'pn',
         stage: 'recipient_lookup',
       },
       'WA_RECIPIENT_RESOLVED',
@@ -1012,12 +1061,17 @@ export async function sendMessage(jid, message) {
     };
   } catch (err) {
     const { httpStatus, errorCategory, code, stage, details } = classifySendError(err, 'send_message');
+    const sessionMeta = stage === 'session_lookup'
+      ? await getSafeSessionFileMeta(resolvedJid, resolvedLid)
+      : {};
     logger.error(
       {
         jidHash,
         resolvedJidHash: _hashJid(resolvedJid),
         resolvedMatchesInput: resolvedJid === jid,
         recipientVerified,
+        hasLid: Boolean(resolvedLid),
+        addressingMode: resolvedJid.endsWith('@lid') ? 'lid' : 'pn',
         stage,
         err: details.errMessage,
         errName: details.errName,
@@ -1029,6 +1083,7 @@ export async function sendMessage(jid, message) {
         code,
         stack: details.stack,
         ...getSafeOwnIdentityMeta(),
+        ...sessionMeta,
       },
       'WA_SEND_ERROR',
     );
