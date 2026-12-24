@@ -108,17 +108,31 @@ def _join_bridge_url(base_url: str, endpoint: str, default_endpoint: str) -> str
     return base_url.rstrip("/") + clean_path
 
 
-def _extract_error_reason(resp: httpx.Response) -> str:
-    """Extract a sanitised error message from a bridge HTTP error response."""
+def _extract_error_meta(resp: httpx.Response) -> Tuple[str, Optional[str], Optional[str]]:
+    """Extract (reason, error_category, stage) from a bridge HTTP error response."""
+    category: Optional[str] = None
+    stage: Optional[str] = None
     try:
         err_data = resp.json()
         if isinstance(err_data, dict):
             reason = err_data.get("error") or err_data.get("message") or str(resp.text)[:200]
+            raw_cat = err_data.get("errorCategory")
+            raw_stage = err_data.get("stage")
+            if isinstance(raw_cat, str):
+                category = raw_cat[:64]
+            if isinstance(raw_stage, str):
+                stage = raw_stage[:64]
         else:
             reason = str(resp.text)[:200]
     except Exception:
         reason = str(resp.text)[:200]
-    return str(reason)[:200]
+    return str(reason)[:200], category, stage
+
+
+def _extract_error_reason(resp: httpx.Response) -> str:
+    """Extract a sanitised error message from a bridge HTTP error response."""
+    reason, _, _ = _extract_error_meta(resp)
+    return reason
 
 
 def send_whatsapp(
@@ -194,9 +208,15 @@ def send_whatsapp(
             return True, msg_id, None, "SENT"
 
         elif resp.status_code in (400, 404, 422):
-            # Bridge-level validation / invalid recipient / bad-request error — treat as definitive failure
-            reason = _extract_error_reason(resp)
-            logger.warning("WHATSAPP_BRIDGE_REJECTED | status=%d | reason=%s", resp.status_code, reason)
+            # Bridge-level validation / invalid recipient / unregistered / session lookup error — definitive failure
+            reason, category, stage = _extract_error_meta(resp)
+            logger.warning(
+                "WHATSAPP_BRIDGE_REJECTED | status=%d | category=%s | stage=%s | reason=%s",
+                resp.status_code,
+                category or "unknown",
+                stage or "unknown",
+                reason,
+            )
             return False, None, f"WhatsApp bridge rejected the message: {reason}", "FAILED"
 
         elif resp.status_code in (401, 403):
@@ -204,18 +224,33 @@ def send_whatsapp(
             return False, None, "WhatsApp bridge authentication failed.", "FAILED"
 
         elif resp.status_code == 429:
-            reason = _extract_error_reason(resp)
-            logger.warning("WHATSAPP_RATE_LIMITED | status=429 | reason=%s", reason)
+            reason, category, stage = _extract_error_meta(resp)
+            logger.warning(
+                "WHATSAPP_RATE_LIMITED | status=429 | category=%s | stage=%s | reason=%s",
+                category or "rate_limit",
+                stage or "unknown",
+                reason,
+            )
             return False, None, f"WhatsApp bridge rate limit exceeded: {reason}", "FAILED"
 
         elif resp.status_code == 503:
-            reason = _extract_error_reason(resp)
-            logger.error("WHATSAPP_BRIDGE_UNAVAILABLE | status=503 | reason=%s", reason)
+            reason, category, stage = _extract_error_meta(resp)
+            logger.error(
+                "WHATSAPP_BRIDGE_UNAVAILABLE | status=503 | category=%s | stage=%s | reason=%s",
+                category or "unavailable",
+                stage or "unknown",
+                reason,
+            )
             return False, None, f"WhatsApp bridge unavailable: {reason}", "FAILED"
 
         elif resp.status_code == 504:
-            reason = _extract_error_reason(resp)
-            logger.error("WHATSAPP_BRIDGE_TIMEOUT | status=504 | reason=%s", reason)
+            reason, category, stage = _extract_error_meta(resp)
+            logger.error(
+                "WHATSAPP_BRIDGE_TIMEOUT | status=504 | category=%s | stage=%s | reason=%s",
+                category or "unknown",
+                stage or "unknown",
+                reason,
+            )
             return (
                 False,
                 None,
@@ -227,8 +262,14 @@ def send_whatsapp(
             )
 
         else:
-            reason = _extract_error_reason(resp)
-            logger.error("WHATSAPP_BRIDGE_ERROR | status=%d | reason=%s", resp.status_code, reason)
+            reason, category, stage = _extract_error_meta(resp)
+            logger.error(
+                "WHATSAPP_BRIDGE_ERROR | status=%d | category=%s | stage=%s | reason=%s",
+                resp.status_code,
+                category or "unknown",
+                stage or "unknown",
+                reason,
+            )
             return (
                 False,
                 None,
@@ -302,6 +343,10 @@ def check_bridge_connectivity() -> Tuple[bool, str]:
                 )
                 if socket_ready:
                     return True, f"Bridge health check OK (state: {state}, socket ready)."
+                if data.get("initTimedOut"):
+                    return False, f"Bridge health check degraded (state: {state}, initialization timed out)."
+                if data.get("pendingNotifications"):
+                    return False, f"Bridge health check initializing (state: {state}, pending notifications)."
                 if authenticated and not socket_ready:
                     return False, f"Bridge health check degraded (state: {state}, authenticated but socket not ready)."
                 return False, f"Bridge health check not ready (state: {state})."

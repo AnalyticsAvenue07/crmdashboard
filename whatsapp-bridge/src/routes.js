@@ -66,7 +66,15 @@ router.post('/send', requireApiKey(), async (req, res) => {
     });
   }
 
-  const { connected, authenticated, socketReady, state } = getConnectionState();
+  const {
+    connected,
+    authenticated,
+    socketReady,
+    pendingNotifications,
+    initReady,
+    initTimedOut,
+    state,
+  } = getConnectionState();
   const isReady = connected && (socketReady === undefined ? true : Boolean(socketReady));
   if (!isReady) {
     const reason =
@@ -76,13 +84,20 @@ router.post('/send', requireApiKey(), async (req, res) => {
         ? 'WhatsApp session is logged out. Re-authentication required.'
         : state === 'connecting' || state === 'initializing'
         ? `WhatsApp is currently ${state}. Please wait until the connection is open.`
+        : pendingNotifications
+        ? (
+          initTimedOut
+            ? 'WhatsApp initialization timed out waiting for pending notifications. Connection is degraded.'
+            : 'WhatsApp is still finishing connection initialization. Please retry shortly.'
+        )
         : authenticated && !isReady
         ? 'WhatsApp session is authenticated, but the socket is not currently ready to send.'
         : 'WhatsApp is not connected. Service may be initializing.';
     return res.status(503).json({
       success: false,
       error: reason,
-      errorCategory: 'unavailable',
+      errorCategory: initTimedOut ? 'init_timeout' : 'unavailable',
+      stage: 'socket_init',
     });
   }
 
@@ -119,12 +134,14 @@ router.post('/send', requireApiKey(), async (req, res) => {
       : (fallbackIsConnectivity ? 503 : 500);
     const errorCategory = result.errorCategory
       || (fallbackIsConnectivity ? 'unavailable' : 'unknown');
+    const stage = result.stage || 'send_message';
 
-    logger.warn({ statusCode, errorCategory }, 'WA_SEND_FAILED');
+    logger.warn({ statusCode, errorCategory, stage }, 'WA_SEND_FAILED');
     return res.status(statusCode).json({
       success: false,
       error: result.error || 'Failed to send WhatsApp message.',
       errorCategory,
+      stage,
     });
   }
 
@@ -144,7 +161,17 @@ router.post('/send', requireApiKey(), async (req, res) => {
  * stays decoupled from WhatsApp authentication/connection state.
  */
 router.get('/health', requireApiKey({ requireAuth: false }), (req, res) => {
-  const { connected, authenticated, socketReady, wsReadyState, state, recoveryRequired } = getConnectionState();
+  const {
+    connected,
+    authenticated,
+    socketReady,
+    wsReadyState,
+    pendingNotifications,
+    initReady,
+    initTimedOut,
+    state,
+    recoveryRequired,
+  } = getConnectionState();
   const isReady = Boolean(socketReady !== undefined ? socketReady : connected);
   return res.status(200).json({
     success: true,
@@ -153,6 +180,9 @@ router.get('/health', requireApiKey({ requireAuth: false }), (req, res) => {
     authenticated: Boolean(authenticated),
     socketReady: isReady,
     wsReadyState: wsReadyState ?? null,
+    pendingNotifications: Boolean(pendingNotifications),
+    initReady: initReady === undefined ? isReady : Boolean(initReady),
+    initTimedOut: Boolean(initTimedOut),
     state,
     recoveryRequired: Boolean(recoveryRequired),
   });
@@ -168,6 +198,9 @@ router.get('/status', requireApiKey(), (req, res) => {
     authenticated,
     socketReady,
     wsReadyState,
+    pendingNotifications,
+    initReady,
+    initTimedOut,
     state,
     qrAvailable,
     qrExpired,
@@ -198,6 +231,9 @@ router.get('/status', requireApiKey(), (req, res) => {
       authenticated,
       socketReady: Boolean(socketReady !== undefined ? socketReady : connected),
       wsReadyState: wsReadyState ?? null,
+      pendingNotifications: Boolean(pendingNotifications),
+      initReady: initReady === undefined ? Boolean(socketReady !== undefined ? socketReady : connected) : Boolean(initReady),
+      initTimedOut: Boolean(initTimedOut),
       qrRequired: state === 'qr_pending',
       qrAvailable,
       qrExpired: Boolean(qrExpired),

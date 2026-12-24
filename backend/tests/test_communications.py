@@ -829,6 +829,72 @@ class TestWhatsAppService:
         assert ok2 is True
         assert "socket ready" in detail2.lower()
 
+        # Pending notifications
+        pending_resp = MagicMock()
+        pending_resp.status_code = 200
+        pending_resp.json.return_value = {
+            "success": True,
+            "state": "connected",
+            "authenticated": True,
+            "connected": False,
+            "socketReady": False,
+            "pendingNotifications": True,
+            "initTimedOut": False,
+        }
+        client_instance.get.return_value = pending_resp
+        ok3, detail3 = check_bridge_connectivity()
+        assert ok3 is False
+        assert "pending notifications" in detail3.lower()
+
+        # Init timed out
+        timeout_resp = MagicMock()
+        timeout_resp.status_code = 200
+        timeout_resp.json.return_value = {
+            "success": True,
+            "state": "connected",
+            "authenticated": True,
+            "connected": False,
+            "socketReady": False,
+            "pendingNotifications": True,
+            "initTimedOut": True,
+        }
+        client_instance.get.return_value = timeout_resp
+        ok4, detail4 = check_bridge_connectivity()
+        assert ok4 is False
+        assert "timed out" in detail4.lower()
+
+    @patch("app.services.whatsapp_service.httpx.Client")
+    @patch("app.services.whatsapp_service.settings")
+    def test_rejected_logs_category_and_stage(self, mock_settings, mock_client, db_session, lead_with_email, caplog):
+        import logging
+        mock_settings.WHATSAPP_BRIDGE_URL = "http://whatsapp-bridge:3001"
+        mock_settings.WHATSAPP_BRIDGE_SEND_ENDPOINT = "/send"
+        mock_settings.WHATSAPP_BRIDGE_API_KEY = ""
+        mock_settings.WHATSAPP_BRIDGE_HEADER_NAME = "Authorization"
+        mock_settings.WHATSAPP_BRIDGE_PAYLOAD_PHONE_KEY = "to"
+        mock_settings.WHATSAPP_BRIDGE_PAYLOAD_MESSAGE_KEY = "message"
+
+        resp = MagicMock()
+        resp.status_code = 400
+        resp.json.return_value = {
+            "success": False,
+            "error": "Failed to send WhatsApp message: bad-request (code: 400)",
+            "errorCategory": "session_lookup_failed",
+            "stage": "session_lookup",
+        }
+        client_instance = MagicMock()
+        client_instance.post.return_value = resp
+        mock_client.return_value.__enter__ = MagicMock(return_value=client_instance)
+        mock_client.return_value.__exit__ = MagicMock(return_value=False)
+
+        with caplog.at_level(logging.WARNING, logger="telecrm_analytics.whatsapp_service"):
+            ok, log, _ = send_lead_whatsapp(db_session, lead_with_email, "Test", _ikey())
+
+        assert ok is False
+        assert log.status == "FAILED"
+        assert "category=session_lookup_failed" in caplog.text
+        assert "stage=session_lookup" in caplog.text
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 5. Communication history

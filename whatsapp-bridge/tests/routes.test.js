@@ -399,6 +399,68 @@ describe('POST /send', () => {
     expect((await res.json()).errorCategory).toBe('unavailable');
   });
 
+  test('returns 503 with init_timeout and stage when initialization timed out', async () => {
+    mockGetConnectionState.mockReturnValue({
+      state: 'connected',
+      connected: false,
+      authenticated: true,
+      socketReady: false,
+      pendingNotifications: true,
+      initReady: false,
+      initTimedOut: true,
+      qrAvailable: false,
+    });
+    const res = await fetch(`${baseUrl}/send`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ to: '+919876543210', message: 'Hello' }),
+    });
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body.errorCategory).toBe('init_timeout');
+    expect(body.stage).toBe('socket_init');
+  });
+
+  test('preserves stage for unregistered recipient and session lookup failures', async () => {
+    mockSendMessage.mockResolvedValueOnce({
+      success: false,
+      messageId: null,
+      error: 'Recipient phone number is not registered on WhatsApp.',
+      errorCategory: 'recipient_not_registered',
+      stage: 'recipient_lookup',
+      httpStatus: 404,
+    });
+    const r404 = await fetch(`${baseUrl}/send`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ to: '+919876543210', message: 'Hello' }),
+    });
+    expect(r404.status).toBe(404);
+    expect(await r404.json()).toMatchObject({
+      errorCategory: 'recipient_not_registered',
+      stage: 'recipient_lookup',
+    });
+
+    mockSendMessage.mockResolvedValueOnce({
+      success: false,
+      messageId: null,
+      error: 'Failed to send WhatsApp message: bad-request (code: 400)',
+      errorCategory: 'session_lookup_failed',
+      stage: 'session_lookup',
+      httpStatus: 400,
+    });
+    const r400 = await fetch(`${baseUrl}/send`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ to: '+919876543210', message: 'Hello' }),
+    });
+    expect(r400.status).toBe(400);
+    expect(await r400.json()).toMatchObject({
+      errorCategory: 'session_lookup_failed',
+      stage: 'session_lookup',
+    });
+  });
+
   test('accepts 10-digit Indian number', async () => {
     mockSendMessage.mockResolvedValue({
       success: true,

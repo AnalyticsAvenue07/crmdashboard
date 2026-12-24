@@ -13,6 +13,7 @@ process.env.WHATSAPP_AUTH_DIR = tmpAuthDir;
 process.env.RECONNECT_DELAY_MS = '50';
 process.env.MAX_RECONNECT_ATTEMPTS = '3';
 process.env.QR_EXPIRATION_MS = '120';
+process.env.INIT_READY_TIMEOUT_MS = '100';
 process.env.NODE_ENV = 'test';
 
 const createdSockets = [];
@@ -32,7 +33,9 @@ const mockMakeWASocket = jest.fn(() => {
     logout: jest.fn(() => Promise.resolve()),
     end: jest.fn(),
     sendMessage: jest.fn(() => Promise.resolve({ key: { id: 'MSG-123' } })),
-    ws: { close: jest.fn() },
+    onWhatsApp: jest.fn(async (jid) => [{ jid, exists: true }]),
+    user: { id: '919999999999:1@s.whatsapp.net', lid: '12345@lid' },
+    ws: { close: jest.fn(), isOpen: true },
   };
   createdSockets.push(s);
   return s;
@@ -48,6 +51,12 @@ jest.unstable_mockModule('@whiskeysockets/baileys', () => ({
   fetchLatestBaileysVersion: jest.fn(async () => ({ version: [2, 3000, 1], isLatest: true })),
   makeCacheableSignalKeyStore: jest.fn((keys) => keys),
   isJidUser: jest.fn((jid) => typeof jid === 'string' && jid.endsWith('@s.whatsapp.net')),
+  jidDecode: jest.fn((jid) => {
+    if (typeof jid !== 'string' || !jid.includes('@')) return undefined;
+    const [left, server] = jid.split('@');
+    const [user, dev] = left.split(':');
+    return { user, server, device: dev ? Number(dev) : undefined };
+  }),
 }));
 
 const wa = await import('../src/whatsapp.js');
@@ -284,5 +293,192 @@ describe('whatsapp.js sendMessage, readiness & error classification', () => {
     expect(res.errorCategory).toBe('bad_request');
     expect(res.error).toContain('bad-request');
     expect(res.error).toContain('400');
+  });
+
+  test('sendMessage uses canonical JID resolved by onWhatsApp', async () => {
+    const active = createdSockets[createdSockets.length - 1];
+    active.ws.isOpen = true;
+    active.ws.readyState = undefined; // Simulate real Baileys WebSocketClient
+    active.sendMessage.mockClear();
+    active.onWhatsApp.mockResolvedValueOnce([
+      { jid: '5511987654321@s.whatsapp.net', exists: true, lid: '98765@lid' },
+    ]);
+
+    const res = await wa.sendMessage('551187654321@s.whatsapp.net', 'Hello BR');
+    expect(res.success).toBe(true);
+    expect(active.onWhatsApp).toHaveBeenCalledWith('551187654321@s.whatsapp.net');
+    expect(active.sendMessage).toHaveBeenCalledWith(
+      '5511987654321@s.whatsapp.net',
+      { text: 'Hello BR' },
+    );
+  });
+
+  test('sendMessage rejects unregistered recipient without calling sock.sendMessage', async () => {
+    const active = createdSockets[createdSockets.length - 1];
+    active.sendMessage.mockClear();
+    active.onWhatsApp.mockResolvedValueOnce([]);
+
+    const res = await wa.sendMessage('919876543210@s.whatsapp.net', 'Hello');
+    expect(res.success).toBe(false);
+    expect(res.httpStatus).toBe(404);
+    expect(res.errorCategory).toBe('recipient_not_registered');
+    expect(res.stage).toBe('recipient_lookup');
+    expect(active.sendMessage).not.toHaveBeenCalled();
+  });
+
+  test('sendMessage rejects unresolvable and invalid resolved JIDs', async () => {
+    const active = createdSockets[createdSockets.length - 1];
+    active.sendMessage.mockClear();
+    active.onWhatsApp.mockResolvedValueOnce(undefined);
+
+    const unresolvable = await wa.sendMessage('919876543210@s.whatsapp.net', 'Hello');
+    expect(unresolvable).toMatchObject({
+      success: false,
+      httpStatus: 400,
+      errorCategory: 'recipient_unresolvable',
+      stage: 'recipient_lookup',
+    });
+
+    active.onWhatsApp.mockResolvedValueOnce([{ jid: '120363012345@g.us', exists: true }]);
+    const invalidResolved = await wa.sendMessage('919876543210@s.whatsapp.net', 'Hello');
+    expect(invalidResolved).toMatchObject({
+      success: false,
+      httpStatus: 400,
+      errorCategory: 'invalid_recipient',
+      stage: 'recipient_lookup',
+    });
+    expect(active.sendMessage).not.toHaveBeenCalled();
+  });
+
+  test('sendMessage classifies recipient lookup failure and timeout', async () => {
+    const active = createdSockets[createdSockets.length - 1];
+    active.sendMessage.mockClear();
+
+    const lookupTimeout = Object.assign(new Error('Timed Out'), {
+      isBoom: true,
+      output: { statusCode: 408 },
+      stack: 'Error: Timed Out\n    at onWhatsApp (chats.js:154:25)',
+    });
+    active.onWhatsApp.mockRejectedValueOnce(lookupTimeout);
+    const timeoutRes = await wa.sendMessage('919876543210@s.whatsapp.net', 'Hello');
+    expect(timeoutRes).toMatchObject({
+      success: false,
+      httpStatus: 503,
+      errorCategory: 'unavailable',
+      stage: 'recipient_lookup',
+    });
+
+    const lookupBadReq = Object.assign(new Error('bad-request'), {
+      isBoom: true,
+      output: { statusCode: 500 },
+      data: 400,
+      stack: 'Error: bad-request\n    at assertNodeErrorFree (generic-utils.js:46:15)\n    at onWhatsApp (chats.js:154:25)',
+    });
+    active.onWhatsApp.mockRejectedValueOnce(lookupBadReq);
+    const badReqRes = await wa.sendMessage('919876543210@s.whatsapp.net', 'Hello');
+    expect(badReqRes).toMatchObject({
+      success: false,
+      httpStatus: 400,
+      errorCategory: 'recipient_lookup_failed',
+      stage: 'recipient_lookup',
+    });
+    expect(active.sendMessage).not.toHaveBeenCalled();
+  });
+
+  test('classifySendError distinguishes device_discovery and session_lookup failures', () => {
+    const deviceErr = Object.assign(new Error('bad-request'), {
+      isBoom: true,
+      output: { statusCode: 500 },
+      data: 400,
+      stack: 'Error: bad-request\n    at assertNodeErrorFree (generic-utils.js:46:15)\n    at getUSyncDevices (messages-send.js:143:24)',
+    });
+    expect(wa.classifySendError(deviceErr)).toMatchObject({
+      httpStatus: 400,
+      errorCategory: 'device_discovery_failed',
+      stage: 'device_discovery',
+    });
+
+    const sessionErr = Object.assign(new Error('bad-request'), {
+      isBoom: true,
+      output: { statusCode: 500 },
+      data: 400,
+      stack: 'Error: bad-request\n    at assertNodeErrorFree (generic-utils.js:46:15)\n    at query (socket.js:140:13)\n    at assertSessions (messages-send.js:176:28)',
+    });
+    expect(wa.classifySendError(sessionErr)).toMatchObject({
+      httpStatus: 400,
+      errorCategory: 'session_lookup_failed',
+      stage: 'session_lookup',
+    });
+  });
+
+  test('detects Baileys WebSocketClient isOpen=false even when readyState is undefined', async () => {
+    const active = createdSockets[createdSockets.length - 1];
+    active.sendMessage.mockClear();
+    active.ws.readyState = undefined;
+    active.ws.isOpen = false;
+
+    const state = wa.getConnectionState();
+    expect(state.authenticated).toBe(true);
+    expect(state.socketReady).toBe(false);
+    expect(state.connected).toBe(false);
+
+    const res = await wa.sendMessage('919876543210@s.whatsapp.net', 'Hello');
+    expect(res).toMatchObject({
+      success: false,
+      httpStatus: 503,
+      errorCategory: 'unavailable',
+      stage: 'socket_init',
+    });
+    expect(active.sendMessage).not.toHaveBeenCalled();
+
+    active.ws.isOpen = true;
+    expect(wa.getConnectionState().socketReady).toBe(true);
+  });
+
+  test('withholds socketReady during pending initialization notifications and flags timeout', async () => {
+    await wa.resetWhatsAppSession();
+    const active = createdSockets[createdSockets.length - 1];
+    active.ws.isOpen = true;
+    active.ws.readyState = undefined;
+
+    active.ev.emit('connection.update', { receivedPendingNotifications: false });
+    active.ev.emit('connection.update', { connection: 'open' });
+
+    let state = wa.getConnectionState();
+    expect(state.authenticated).toBe(true);
+    expect(state.pendingNotifications).toBe(true);
+    expect(state.initReady).toBe(false);
+    expect(state.initTimedOut).toBe(false);
+    expect(state.socketReady).toBe(false);
+
+    const blockedRes = await wa.sendMessage('919876543210@s.whatsapp.net', 'Hello');
+    expect(blockedRes).toMatchObject({
+      success: false,
+      httpStatus: 503,
+      errorCategory: 'unavailable',
+      stage: 'socket_init',
+    });
+
+    // Wait past INIT_READY_TIMEOUT_MS (100ms)
+    await new Promise((r) => setTimeout(r, 140));
+    state = wa.getConnectionState();
+    expect(state.initTimedOut).toBe(true);
+    expect(state.socketReady).toBe(false);
+
+    const timeoutRes = await wa.sendMessage('919876543210@s.whatsapp.net', 'Hello');
+    expect(timeoutRes).toMatchObject({
+      success: false,
+      httpStatus: 503,
+      errorCategory: 'init_timeout',
+      stage: 'socket_init',
+    });
+
+    // When pending notifications finally complete, socket becomes ready
+    active.ev.emit('connection.update', { receivedPendingNotifications: true });
+    state = wa.getConnectionState();
+    expect(state.pendingNotifications).toBe(false);
+    expect(state.initTimedOut).toBe(false);
+    expect(state.initReady).toBe(true);
+    expect(state.socketReady).toBe(true);
   });
 });

@@ -22,6 +22,7 @@ import {
   fetchLatestBaileysVersion,
   makeCacheableSignalKeyStore,
   isJidUser,
+  jidDecode,
 } from '@whiskeysockets/baileys';
 import { Boom } from '@hapi/boom';
 import logger from './utils/logger.js';
@@ -40,6 +41,7 @@ const AUTH_DIR = process.env.WHATSAPP_AUTH_DIR
 const RECONNECT_DELAY_MS = parseInt(process.env.RECONNECT_DELAY_MS || '5000', 10);
 const MAX_RECONNECT_ATTEMPTS = parseInt(process.env.MAX_RECONNECT_ATTEMPTS || '10', 10);
 const QR_EXPIRATION_MS = parseInt(process.env.QR_EXPIRATION_MS || '60000', 10);
+const INIT_READY_TIMEOUT_MS = parseInt(process.env.INIT_READY_TIMEOUT_MS || '15000', 10);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // State
@@ -75,6 +77,15 @@ let reconnectTimer = null;
 /** Whether graceful process shutdown has been requested. */
 let shuttingDown = false;
 
+/** Whether Baileys reported pending offline notifications not yet flushed. */
+let awaitingPendingNotifications = false;
+
+/** Whether waiting for pending initialization notifications timed out. */
+let initTimedOut = false;
+
+/** Timer tracking pending initialization completion after socket open. */
+let initReadyTimer = null;
+
 /** Stored callbacks from the initial caller so resets/reconnects reuse them. */
 let registeredCallbacks = {};
 
@@ -86,6 +97,41 @@ function clearReconnectTimer() {
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
+  }
+}
+
+function clearInitReadyTimer() {
+  if (initReadyTimer) {
+    clearTimeout(initReadyTimer);
+    initReadyTimer = null;
+  }
+}
+
+function resetInitReadinessState() {
+  clearInitReadyTimer();
+  awaitingPendingNotifications = false;
+  initTimedOut = false;
+}
+
+function startInitReadyTimer() {
+  clearInitReadyTimer();
+  if (!awaitingPendingNotifications) return;
+  initReadyTimer = setTimeout(() => {
+    initReadyTimer = null;
+    if (connectionState === 'connected' && awaitingPendingNotifications) {
+      initTimedOut = true;
+      logger.error(
+        {
+          stage: 'socket_init',
+          timeoutMs: INIT_READY_TIMEOUT_MS,
+          awaitingPendingNotifications: true,
+        },
+        'WA_INIT_NOTIFICATIONS_TIMEOUT — socket open but required initialization notifications have not completed',
+      );
+    }
+  }, INIT_READY_TIMEOUT_MS);
+  if (typeof initReadyTimer.unref === 'function') {
+    initReadyTimer.unref();
   }
 }
 
@@ -161,19 +207,88 @@ function _hashJid(jid) {
 const WS_OPEN_STATE = 1;
 
 /**
- * Inspect the active socket's underlying WebSocket readiness.
- * When ws.readyState is absent (e.g. minimal unit-test mocks), assume usable
- * if the socket object itself exists and connectionState is 'connected'.
+ * Inspect the active socket's underlying WebSocket and initialization readiness.
+ * Real Baileys WebSocketClient exposes `sock.ws.isOpen` (with raw `readyState`
+ * nested at `sock.ws.socket.readyState`). Minimal unit-test mocks may provide
+ * `sock.ws.readyState` directly or omit both.
  */
 function getSocketReadiness() {
   const hasSocket = sock !== null;
-  const rawReadyState = sock?.ws?.readyState;
+  const wsIsOpenProp = sock?.ws?.isOpen;
+  const rawReadyState = typeof sock?.ws?.socket?.readyState === 'number'
+    ? sock.ws.socket.readyState
+    : sock?.ws?.readyState;
   const wsReadyState = typeof rawReadyState === 'number' ? rawReadyState : null;
-  const socketOpen = hasSocket && (wsReadyState === null || wsReadyState === WS_OPEN_STATE);
+
+  let socketOpen = false;
+  if (hasSocket) {
+    if (typeof wsIsOpenProp === 'boolean' && wsReadyState !== null) {
+      socketOpen = wsIsOpenProp && wsReadyState === WS_OPEN_STATE;
+    } else if (typeof wsIsOpenProp === 'boolean') {
+      socketOpen = wsIsOpenProp;
+    } else if (wsReadyState !== null) {
+      socketOpen = wsReadyState === WS_OPEN_STATE;
+    } else {
+      socketOpen = true;
+    }
+  }
+
   const hasAuthUser = !sock?.user || Boolean(sock.user.id);
   const authenticated = connectionState === 'connected' && hasAuthUser;
-  const socketReady = authenticated && socketOpen;
-  return { hasSocket, wsReadyState, socketOpen, authenticated, socketReady };
+  const initReady = !awaitingPendingNotifications;
+  const socketReady = authenticated && socketOpen && initReady;
+
+  return {
+    hasSocket,
+    wsReadyState,
+    socketOpen,
+    authenticated,
+    pendingNotifications: awaitingPendingNotifications,
+    initReady,
+    initTimedOut,
+    socketReady,
+  };
+}
+
+/**
+ * Safely inspect metadata about our own device identity without exposing phone
+ * numbers, JIDs, keys, or credentials.
+ */
+function getSafeOwnIdentityMeta() {
+  const meId = sock?.user?.id;
+  let meDevice = null;
+  if (meId && typeof jidDecode === 'function') {
+    try {
+      meDevice = jidDecode(meId)?.device ?? null;
+    } catch {
+      meDevice = null;
+    }
+  }
+  return {
+    hasMeId: Boolean(meId),
+    meDevice,
+    meHasLid: Boolean(sock?.user?.lid),
+  };
+}
+
+/**
+ * Identify which outbound/lifecycle stage threw an error using stack frames.
+ */
+export function detectSendStage(err, fallbackStage = 'send_message') {
+  const stack = typeof err?.stack === 'string' ? err.stack : '';
+  if (/onWhatsApp|USyncContactProtocol/.test(stack)) {
+    return 'recipient_lookup';
+  }
+  if (/getUSyncDevices|USyncDeviceProtocol|executeUSyncQuery/.test(stack)) {
+    return 'device_discovery';
+  }
+  if (/assertSessions|parseAndInjectE2ESessions|injectE2ESession|libsignal/.test(stack)) {
+    return 'session_lookup';
+  }
+  if (/waitForSocketOpen|validateConnection|executeInitQueries|uploadPreKeys/.test(stack)) {
+    return 'socket_init';
+  }
+  return fallbackStage;
 }
 
 /**
@@ -193,7 +308,15 @@ export function extractSafeErrorDetails(err) {
   }
 
   const errName = typeof err.name === 'string' ? err.name : typeof err;
-  const rawMessage = typeof err.message === 'string' ? err.message : String(err);
+  const rawMessage = typeof err.message === 'string'
+    ? err.message
+    : typeof err.output?.payload?.message === 'string'
+    ? err.output.payload.message
+    : typeof err.output?.payload?.error === 'string'
+    ? err.output.payload.error
+    : typeof err === 'object'
+    ? 'Unknown error'
+    : String(err);
   const errMessage = rawMessage.slice(0, 300);
   const isBoom = Boolean(err.isBoom);
   const boomStatusCode = typeof err.output?.statusCode === 'number'
@@ -228,12 +351,13 @@ export function extractSafeErrorDetails(err) {
 }
 
 /**
- * Map a Baileys send error to an HTTP status code and category so the backend
- * can distinguish invalid/rejected requests, unavailable sockets, rate limits,
- * and genuinely unknown delivery outcomes.
+ * Map a Baileys send error to an HTTP status code, category, and stage so the
+ * backend can distinguish recipient lookup, device discovery, session lookup,
+ * unavailable sockets, rate limits, and genuinely unknown delivery outcomes.
  */
-export function classifySendError(err) {
+export function classifySendError(err, fallbackStage = 'send_message') {
   const details = extractSafeErrorDetails(err);
+  const stage = detectSendStage(err, fallbackStage);
   const msg = details.errMessage.toLowerCase();
   const dataCode = typeof details.errData === 'number'
     ? details.errData
@@ -250,7 +374,7 @@ export function classifySendError(err) {
     effectiveCode === 429
     || /rate[- ]?limit|overlimit|too many requests/.test(msg)
   ) {
-    return { httpStatus: 429, errorCategory: 'rate_limit', code: effectiveCode || 429, details };
+    return { httpStatus: 429, errorCategory: 'rate_limit', code: effectiveCode || 429, stage, details };
   }
 
   if (
@@ -260,14 +384,22 @@ export function classifySendError(err) {
     || effectiveCode === 515
     || /connection closed|not connected|not authenticated|logged out|stream errored|restart required/.test(msg)
   ) {
-    return { httpStatus: 503, errorCategory: 'unavailable', code: effectiveCode || 503, details };
+    return { httpStatus: 503, errorCategory: 'unavailable', code: effectiveCode || 503, stage, details };
   }
 
   if (
     effectiveCode === 408
     || /timed? ?out|timeout/.test(msg)
   ) {
-    return { httpStatus: 504, errorCategory: 'unknown', code: effectiveCode || 408, details };
+    // Timeouts during pre-send lookup/init cannot have delivered a message.
+    const isPreSendStage = stage === 'recipient_lookup' || stage === 'device_discovery' || stage === 'socket_init';
+    return {
+      httpStatus: isPreSendStage ? 503 : 504,
+      errorCategory: isPreSendStage ? 'unavailable' : 'unknown',
+      code: effectiveCode || 408,
+      stage,
+      details,
+    };
   }
 
   if (
@@ -277,14 +409,20 @@ export function classifySendError(err) {
     || effectiveCode === 422
     || /bad-request|item-not-found|not-acceptable|invalid (recipient|jid)|not registered/.test(msg)
   ) {
-    const errorCategory =
-      effectiveCode === 404 || /item-not-found|not registered|invalid (recipient|jid)/.test(msg)
-        ? 'invalid_recipient'
-        : 'bad_request';
-    return { httpStatus: 400, errorCategory, code: effectiveCode || 400, details };
+    let errorCategory = 'bad_request';
+    if (effectiveCode === 404 || /item-not-found|not registered|invalid (recipient|jid)/.test(msg)) {
+      errorCategory = 'invalid_recipient';
+    } else if (stage === 'recipient_lookup') {
+      errorCategory = 'recipient_lookup_failed';
+    } else if (stage === 'device_discovery') {
+      errorCategory = 'device_discovery_failed';
+    } else if (stage === 'session_lookup') {
+      errorCategory = 'session_lookup_failed';
+    }
+    return { httpStatus: 400, errorCategory, code: effectiveCode || 400, stage, details };
   }
 
-  return { httpStatus: 500, errorCategory: 'unknown', code: effectiveCode, details };
+  return { httpStatus: 500, errorCategory: 'unknown', code: effectiveCode, stage, details };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -295,7 +433,14 @@ export function getConnectionState() {
   const hasQr = connectionState === 'qr_pending' && currentQr !== null;
   const expired = hasQr && isQrExpired();
   const qrAvailable = hasQr && !expired;
-  const { socketReady, authenticated, wsReadyState } = getSocketReadiness();
+  const {
+    socketReady,
+    authenticated,
+    wsReadyState,
+    pendingNotifications,
+    initReady,
+    initTimedOut: timedOut,
+  } = getSocketReadiness();
 
   return {
     state: connectionState,
@@ -307,6 +452,9 @@ export function getConnectionState() {
     authenticated,
     socketReady,
     wsReadyState,
+    pendingNotifications,
+    initReady,
+    initTimedOut: timedOut,
     recoveryRequired: connectionState === 'logged_out',
     lastDisconnectCode,
   };
@@ -373,6 +521,7 @@ export async function initializeWhatsApp(callbacks = {}) {
 
   initInProgress = true;
   connectionState = 'initializing';
+  resetInitReadinessState();
   clearQrState();
 
   try {
@@ -420,7 +569,23 @@ export async function initializeWhatsApp(callbacks = {}) {
       // Ignore stale events from replaced/closed sockets
       if (sock !== currentSock) return;
 
-      const { connection, lastDisconnect, qr } = update;
+      const { connection, lastDisconnect, qr, receivedPendingNotifications } = update;
+
+      if (typeof receivedPendingNotifications === 'boolean') {
+        if (receivedPendingNotifications === false) {
+          awaitingPendingNotifications = true;
+          initTimedOut = false;
+          if (connectionState === 'connected') {
+            startInitReadyTimer();
+          }
+          logger.info({ stage: 'socket_init' }, 'WA_INIT_PENDING_NOTIFICATIONS');
+        } else {
+          awaitingPendingNotifications = false;
+          initTimedOut = false;
+          clearInitReadyTimer();
+          logger.info({ stage: 'socket_init' }, 'WA_INIT_NOTIFICATIONS_COMPLETE');
+        }
+      }
 
       if (qr) {
         // Store QR code without logging its content
@@ -441,6 +606,7 @@ export async function initializeWhatsApp(callbacks = {}) {
       if (connection === 'close') {
         clearQrState();
         clearReconnectTimer();
+        resetInitReadinessState();
 
         const statusCode = lastDisconnect?.error?.output?.statusCode
           ?? (lastDisconnect?.error ? new Boom(lastDisconnect.error).output?.statusCode : null)
@@ -510,7 +676,16 @@ export async function initializeWhatsApp(callbacks = {}) {
         lastDisconnectCode = null;
         reconnectAttempts = 0;
         initInProgress = false;
-        logger.info('WA_CONNECTED — WhatsApp session is active');
+        if (awaitingPendingNotifications) {
+          startInitReadyTimer();
+        }
+        logger.info(
+          {
+            ...getSafeOwnIdentityMeta(),
+            awaitingPendingNotifications,
+          },
+          'WA_CONNECTED — WhatsApp session is active',
+        );
       }
     });
 
@@ -558,10 +733,24 @@ export async function initializeWhatsApp(callbacks = {}) {
     });
   } catch (err) {
     clearQrState();
+    resetInitReadinessState();
     connectionState = 'disconnected';
     sock = null;
     initInProgress = false;
-    logger.error({ err: err.message }, 'WA_INIT_ERROR');
+    const errDetails = extractSafeErrorDetails(err);
+    const isTimeout = /timed? ?out|timeout/i.test(errDetails.errMessage);
+    logger.error(
+      {
+        stage: 'socket_init',
+        isTimeout,
+        err: errDetails.errMessage,
+        errName: errDetails.errName,
+        isBoom: errDetails.isBoom,
+        boomStatusCode: errDetails.boomStatusCode,
+        errData: errDetails.errData,
+      },
+      isTimeout ? 'WA_INIT_TIMEOUT' : 'WA_INIT_ERROR',
+    );
 
     if (!shuttingDown && !resetInProgress && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
       reconnectAttempts++;
@@ -583,6 +772,7 @@ export async function initializeWhatsApp(callbacks = {}) {
  */
 export async function logoutWhatsApp() {
   clearReconnectTimer();
+  resetInitReadinessState();
   clearQrState();
 
   const existingSock = sock;
@@ -612,6 +802,7 @@ export async function resetWhatsAppSession() {
   resetInProgress = true;
   connectionState = 'resetting';
   clearReconnectTimer();
+  resetInitReadinessState();
   clearQrState();
 
   const existingSock = sock;
@@ -661,6 +852,12 @@ export async function sendMessage(jid, message) {
         ? 'WhatsApp session is logged out. Re-authentication required.'
         : !readiness.authenticated && connectionState === 'connected'
         ? 'WhatsApp session is authenticated state mismatch — socket user is not ready.'
+        : readiness.pendingNotifications && connectionState === 'connected'
+        ? (
+          readiness.initTimedOut
+            ? 'WhatsApp initialization timed out waiting for pending notifications. Connection is degraded.'
+            : 'WhatsApp is still finishing connection initialization. Please retry shortly.'
+        )
         : !readiness.socketOpen && connectionState === 'connected'
         ? `WhatsApp socket is not open (wsReadyState: ${readiness.wsReadyState}).`
         : `WhatsApp is not connected (state: ${connectionState}).`;
@@ -668,7 +865,8 @@ export async function sendMessage(jid, message) {
       success: false,
       messageId: null,
       error: reason,
-      errorCategory: 'unavailable',
+      errorCategory: readiness.initTimedOut ? 'init_timeout' : 'unavailable',
+      stage: 'socket_init',
       httpStatus: 503,
     };
   }
@@ -679,6 +877,7 @@ export async function sendMessage(jid, message) {
       messageId: null,
       error: 'Invalid recipient JID format. Only individual WhatsApp user numbers are supported.',
       errorCategory: 'invalid_recipient',
+      stage: 'recipient_lookup',
       httpStatus: 400,
     };
   }
@@ -690,25 +889,136 @@ export async function sendMessage(jid, message) {
       messageId: null,
       error: 'Message body cannot be empty.',
       errorCategory: 'bad_request',
+      stage: 'send_message',
       httpStatus: 400,
     };
   }
 
+  const jidHash = _hashJid(jid);
+  let resolvedJid = jid;
+  let recipientVerified = false;
+
+  // Verify recipient registration and resolve canonical WhatsApp JID via onWhatsApp()
+  if (typeof sock.onWhatsApp === 'function') {
+    logger.info({ jidHash, stage: 'recipient_lookup' }, 'WA_RECIPIENT_LOOKUP_START');
+    let lookupResults;
+    try {
+      lookupResults = await sock.onWhatsApp(jid);
+    } catch (err) {
+      const { httpStatus, errorCategory, code, stage, details } = classifySendError(err, 'recipient_lookup');
+      logger.error(
+        {
+          jidHash,
+          stage,
+          errorCategory,
+          httpStatus,
+          code,
+          err: details.errMessage,
+          errName: details.errName,
+          isBoom: details.isBoom,
+          boomStatusCode: details.boomStatusCode,
+          errData: details.errData,
+          stack: details.stack,
+          ...getSafeOwnIdentityMeta(),
+        },
+        'WA_RECIPIENT_LOOKUP_ERROR',
+      );
+      const codeSuffix = code ? ` (code: ${code})` : '';
+      return {
+        success: false,
+        messageId: null,
+        error: `Failed to verify recipient on WhatsApp: ${details.errMessage}${codeSuffix}`,
+        errorCategory,
+        stage,
+        httpStatus,
+      };
+    }
+
+    if (!Array.isArray(lookupResults)) {
+      logger.warn({ jidHash, stage: 'recipient_lookup' }, 'WA_RECIPIENT_UNRESOLVABLE');
+      return {
+        success: false,
+        messageId: null,
+        error: 'Recipient WhatsApp account could not be resolved.',
+        errorCategory: 'recipient_unresolvable',
+        stage: 'recipient_lookup',
+        httpStatus: 400,
+      };
+    }
+
+    const match = lookupResults.find((entry) => entry && entry.exists);
+    if (!match) {
+      logger.warn({ jidHash, stage: 'recipient_lookup' }, 'WA_RECIPIENT_NOT_REGISTERED');
+      return {
+        success: false,
+        messageId: null,
+        error: 'Recipient phone number is not registered on WhatsApp.',
+        errorCategory: 'recipient_not_registered',
+        stage: 'recipient_lookup',
+        httpStatus: 404,
+      };
+    }
+
+    if (!match.jid || !isJidUser(match.jid) || !isValidUserJid(match.jid)) {
+      logger.warn(
+        {
+          jidHash,
+          stage: 'recipient_lookup',
+          hasResolvedJid: Boolean(match.jid),
+          resolvedIsJidUser: Boolean(match.jid && isJidUser(match.jid)),
+        },
+        'WA_RECIPIENT_INVALID_RESOLVED_JID',
+      );
+      return {
+        success: false,
+        messageId: null,
+        error: 'Resolved WhatsApp recipient identifier is invalid.',
+        errorCategory: 'invalid_recipient',
+        stage: 'recipient_lookup',
+        httpStatus: 400,
+      };
+    }
+
+    resolvedJid = match.jid;
+    recipientVerified = true;
+    logger.info(
+      {
+        jidHash,
+        resolvedJidHash: _hashJid(resolvedJid),
+        resolvedMatchesInput: resolvedJid === jid,
+        hasLid: Boolean(match.lid),
+        stage: 'recipient_lookup',
+      },
+      'WA_RECIPIENT_RESOLVED',
+    );
+  }
+
   try {
-    const result = await sock.sendMessage(jid, { text: trimmedMessage });
+    const result = await sock.sendMessage(resolvedJid, { text: trimmedMessage });
     const messageId = result?.key?.id || null;
 
     if (!messageId) {
-      logger.warn({ jidHash: _hashJid(jid) }, 'WA_SEND_NO_MESSAGE_ID — message may have been sent');
+      logger.warn({ jidHash, resolvedJidHash: _hashJid(resolvedJid) }, 'WA_SEND_NO_MESSAGE_ID — message may have been sent');
     }
 
-    logger.info({ jidHash: _hashJid(jid), messageId }, 'WA_MESSAGE_SENT');
-    return { success: true, messageId, error: null, errorCategory: null, httpStatus: 200 };
+    logger.info({ jidHash, resolvedJidHash: _hashJid(resolvedJid), recipientVerified, messageId }, 'WA_MESSAGE_SENT');
+    return {
+      success: true,
+      messageId,
+      error: null,
+      errorCategory: null,
+      stage: 'send_message',
+      httpStatus: 200,
+    };
   } catch (err) {
-    const { httpStatus, errorCategory, code, details } = classifySendError(err);
+    const { httpStatus, errorCategory, code, stage, details } = classifySendError(err, 'send_message');
     logger.error(
       {
-        jidHash: _hashJid(jid),
+        jidHash,
+        resolvedJidHash: _hashJid(resolvedJid),
+        resolvedMatchesInput: resolvedJid === jid,
+        recipientVerified,
+        stage,
         err: details.errMessage,
         errName: details.errName,
         isBoom: details.isBoom,
@@ -718,6 +1028,7 @@ export async function sendMessage(jid, message) {
         httpStatus,
         code,
         stack: details.stack,
+        ...getSafeOwnIdentityMeta(),
       },
       'WA_SEND_ERROR',
     );
@@ -727,6 +1038,7 @@ export async function sendMessage(jid, message) {
       messageId: null,
       error: `Failed to send WhatsApp message: ${details.errMessage}${codeSuffix}`,
       errorCategory,
+      stage,
       httpStatus,
     };
   }
@@ -744,6 +1056,7 @@ export async function sendMessage(jid, message) {
 export async function closeWhatsApp() {
   shuttingDown = true;
   clearReconnectTimer();
+  resetInitReadinessState();
   clearQrState();
 
   const existingSock = sock;
