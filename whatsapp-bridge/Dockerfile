@@ -2,7 +2,7 @@
 # WhatsApp Bridge — Production Dockerfile
 #
 # Node.js 20 LTS (Active LTS)
-# Compatible with @whiskeysockets/baileys ^6.x
+# Compatible with @whiskeysockets/baileys 7.3.0
 # ─────────────────────────────────────────────────────────────────────────────
 
 FROM node:20-alpine AS base

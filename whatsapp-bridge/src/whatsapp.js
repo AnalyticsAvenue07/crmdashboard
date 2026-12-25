@@ -21,7 +21,10 @@ import {
   DisconnectReason,
   fetchLatestBaileysVersion,
   makeCacheableSignalKeyStore,
-  isJidUser,
+  isPnUser,
+  isLidUser,
+  isHostedPnUser,
+  isHostedLidUser,
   jidDecode,
 } from '@whiskeysockets/baileys';
 import { Boom } from '@hapi/boom';
@@ -272,8 +275,84 @@ function getSafeOwnIdentityMeta() {
 }
 
 /**
+ * Return true when `value` is a valid Baileys 7.x PN or LID user JID
+ * (replacing the removed `isJidUser` helper from Baileys 6.x).
+ */
+export function isSupportedUserJid(jid) {
+  if (typeof jid !== 'string' || !jid) return false;
+  return Boolean(
+    isPnUser(jid)
+    || isLidUser(jid)
+    || isHostedPnUser(jid)
+    || isHostedLidUser(jid),
+  );
+}
+
+function isPnOrHostedPn(jid) {
+  return typeof jid === 'string' && Boolean(isPnUser(jid) || isHostedPnUser(jid));
+}
+
+function isLidOrHostedLid(jid) {
+  return typeof jid === 'string' && Boolean(isLidUser(jid) || isHostedLidUser(jid));
+}
+
+/**
+ * Resolve a PN JID to its mapped LID via Baileys 7.3.0's supported
+ * `signalRepository.lidMapping` interface. Never fabricates a LID and
+ * returns `null` when unavailable or if the mapping store throws.
+ *
+ * @param {object|null} targetSock
+ * @param {string} pnJid
+ * @param {{ useUSync?: boolean }} [options]
+ * @returns {Promise<string|null>}
+ */
+export async function resolveLidForPn(targetSock, pnJid, options = { useUSync: false }) {
+  if (!isPnOrHostedPn(pnJid)) return null;
+  const lidMapping = targetSock?.signalRepository?.lidMapping;
+  if (typeof lidMapping?.getLIDForPN !== 'function') return null;
+  try {
+    const mapped = await lidMapping.getLIDForPN(pnJid, options);
+    return isLidOrHostedLid(mapped) ? mapped : null;
+  } catch (err) {
+    logger.warn(
+      { jidHash: _hashJid(pnJid), stage: 'lid_mapping', err: err?.message },
+      'WA_LID_LOOKUP_FAILED',
+    );
+    return null;
+  }
+}
+
+/**
+ * Resolve a LID JID to its cached/stored PN JID via Baileys 7.3.0's supported
+ * `signalRepository.lidMapping` interface. Note that reverse lookup only
+ * succeeds when Baileys has already stored the mapping locally.
+ *
+ * @param {object|null} targetSock
+ * @param {string} lidJid
+ * @returns {Promise<string|null>}
+ */
+export async function resolvePnForLid(targetSock, lidJid) {
+  if (!isLidOrHostedLid(lidJid)) return null;
+  const lidMapping = targetSock?.signalRepository?.lidMapping;
+  if (typeof lidMapping?.getPNForLID !== 'function') return null;
+  try {
+    const mapped = await lidMapping.getPNForLID(lidJid);
+    return isPnOrHostedPn(mapped) ? mapped : null;
+  } catch (err) {
+    logger.warn(
+      { jidHash: _hashJid(lidJid), stage: 'lid_mapping', err: err?.message },
+      'WA_PN_LOOKUP_FAILED',
+    );
+    return null;
+  }
+}
+
+/**
  * Inspect whether Signal session files exist on disk using metadata only.
  * Never reads file contents, cryptographic keys, JIDs, or phone numbers.
+ *
+ * Baileys 7.3.0 encodes LID Signal sessions with domain suffix `_1`
+ * (`session-<lidUser>_1.<device>.json`) and hosted LID sessions with `_129`.
  */
 async function getSafeSessionFileMeta(pnJid, lidJid) {
   const empty = {
@@ -284,33 +363,43 @@ async function getSafeSessionFileMeta(pnJid, lidJid) {
   };
   if (typeof jidDecode !== 'function') return empty;
 
-  const extractUser = (value) => {
+  const extractDecoded = (value) => {
     if (!value || typeof value !== 'string') return null;
     try {
-      return jidDecode(value)?.user || null;
+      const decoded = jidDecode(value);
+      return decoded?.user ? decoded : null;
     } catch {
       return null;
     }
   };
 
-  const pnUser = extractUser(pnJid);
-  const lidUser = extractUser(lidJid);
-  const mePnUser = extractUser(sock?.user?.id);
-  const meLidUser = extractUser(sock?.user?.lid);
-
-  const countForUser = (entries, user) => {
-    if (!user) return null;
-    const prefix = `session-${user}.`;
-    return entries.filter((name) => name.startsWith(prefix) && name.endsWith('.json')).length;
+  const countForDecoded = (entries, decoded, { isLid = false } = {}) => {
+    if (!decoded?.user) return null;
+    const domainSuffix = isLid
+      ? (decoded.server === 'hosted.lid' ? '_129' : '_1')
+      : (decoded.server === 'hosted' ? '_128' : '');
+    const primaryPrefix = `session-${decoded.user}${domainSuffix}.`;
+    const legacyPrefix = isLid ? `session-${decoded.user}.` : null;
+    return entries.filter((name) => {
+      if (!name.endsWith('.json')) return false;
+      if (name.startsWith(primaryPrefix)) return true;
+      if (legacyPrefix && name.startsWith(legacyPrefix)) return true;
+      return false;
+    }).length;
   };
+
+  const pnDecoded = extractDecoded(pnJid);
+  const lidDecoded = extractDecoded(lidJid);
+  const mePnDecoded = extractDecoded(sock?.user?.id);
+  const meLidDecoded = extractDecoded(sock?.user?.lid);
 
   try {
     const entries = await fs.readdir(AUTH_DIR);
     return {
-      recipientPnSessionCount: countForUser(entries, pnUser),
-      recipientLidSessionCount: countForUser(entries, lidUser),
-      mePnSessionCount: countForUser(entries, mePnUser),
-      meLidSessionCount: countForUser(entries, meLidUser),
+      recipientPnSessionCount: countForDecoded(entries, pnDecoded, { isLid: isLidOrHostedLid(pnJid) }),
+      recipientLidSessionCount: countForDecoded(entries, lidDecoded, { isLid: true }),
+      mePnSessionCount: countForDecoded(entries, mePnDecoded, { isLid: isLidOrHostedLid(sock?.user?.id) }),
+      meLidSessionCount: countForDecoded(entries, meLidDecoded, { isLid: true }),
     };
   } catch {
     return empty;
@@ -590,7 +679,6 @@ export async function initializeWhatsApp(callbacks = {}) {
         creds: state.creds,
         keys: makeCacheableSignalKeyStore(state.keys, logger),
       },
-      printQRInTerminal: false,
       logger: logger.child({ module: 'baileys' }),
       browser: ['TeleCRM-Bridge', 'Chrome', '124.0.0'],
       syncFullHistory: false,
@@ -742,8 +830,20 @@ export async function initializeWhatsApp(callbacks = {}) {
       for (const msg of messages) {
         try {
           if (msg.key?.fromMe) continue;
-          const remoteJid = msg.key?.remoteJid || '';
-          if (remoteJid.endsWith('@g.us')) continue;
+          const rawRemoteJid = msg.key?.remoteJid || '';
+          if (rawRemoteJid.endsWith('@g.us')) continue;
+          let remoteJid = rawRemoteJid;
+          if (isLidOrHostedLid(rawRemoteJid)) {
+            const altJid = msg.key?.remoteJidAlt;
+            if (isPnOrHostedPn(altJid)) {
+              remoteJid = altJid;
+            } else {
+              const mappedPn = await resolvePnForLid(currentSock, rawRemoteJid);
+              if (mappedPn) {
+                remoteJid = mappedPn;
+              }
+            }
+          }
           const msgContent = msg.message;
           if (!msgContent) continue;
           let body = '';
@@ -917,7 +1017,7 @@ export async function sendMessage(jid, message) {
     };
   }
 
-  if (!isJidUser(jid) || !isValidUserJid(jid)) {
+  if (!isPnUser(jid) || !isValidUserJid(jid)) {
     return {
       success: false,
       messageId: null,
@@ -1006,13 +1106,15 @@ export async function sendMessage(jid, message) {
       };
     }
 
-    if (!match.jid || !isJidUser(match.jid) || !isValidUserJid(match.jid)) {
+    const isValidResolvedPn = Boolean(match.jid && isPnUser(match.jid) && isValidUserJid(match.jid));
+    const isValidResolvedLid = Boolean(match.jid && isLidUser(match.jid) && jidDecode(match.jid)?.user);
+    if (!isValidResolvedPn && !isValidResolvedLid) {
       logger.warn(
         {
           jidHash,
           stage: 'recipient_lookup',
           hasResolvedJid: Boolean(match.jid),
-          resolvedIsJidUser: Boolean(match.jid && isJidUser(match.jid)),
+          resolvedIsSupportedUserJid: Boolean(match.jid && isSupportedUserJid(match.jid)),
         },
         'WA_RECIPIENT_INVALID_RESOLVED_JID',
       );
@@ -1027,7 +1129,14 @@ export async function sendMessage(jid, message) {
     }
 
     resolvedJid = match.jid;
-    resolvedLid = typeof match.lid === 'string' && match.lid ? match.lid : null;
+    // In Baileys 7.3.0 onWhatsApp() does NOT return `lid`. Query the supported
+    // signalRepository.lidMapping interface locally (non-mutating, no extra USync
+    // round-trip; sendMessage/assertSessions handles USync fetch on cache miss).
+    if (isValidResolvedLid) {
+      resolvedLid = resolvedJid;
+    } else {
+      resolvedLid = await resolveLidForPn(sock, resolvedJid, { useUSync: false });
+    }
     recipientVerified = true;
     logger.info(
       {
@@ -1035,14 +1144,23 @@ export async function sendMessage(jid, message) {
         resolvedJidHash: _hashJid(resolvedJid),
         resolvedMatchesInput: resolvedJid === jid,
         hasLid: Boolean(resolvedLid),
-        addressingMode: resolvedJid.endsWith('@lid') ? 'lid' : 'pn',
+        addressingMode: isLidOrHostedLid(resolvedJid) ? 'lid' : 'pn',
         stage: 'recipient_lookup',
       },
       'WA_RECIPIENT_RESOLVED',
     );
   }
 
+  // If onWhatsApp is unavailable (e.g. minimal mocks), still attempt local LID
+  // resolution for diagnostic metadata without altering the validated target JID.
+  if (!recipientVerified && !resolvedLid) {
+    resolvedLid = await resolveLidForPn(sock, resolvedJid, { useUSync: false });
+  }
+
   try {
+    // Pass the canonical validated JID to Baileys 7.3.0 so own-identity
+    // addressing (meId vs meLid), device discovery, and Signal LID session
+    // resolution stay internally consistent.
     const result = await sock.sendMessage(resolvedJid, { text: trimmedMessage });
     const messageId = result?.key?.id || null;
 
@@ -1050,7 +1168,17 @@ export async function sendMessage(jid, message) {
       logger.warn({ jidHash, resolvedJidHash: _hashJid(resolvedJid) }, 'WA_SEND_NO_MESSAGE_ID — message may have been sent');
     }
 
-    logger.info({ jidHash, resolvedJidHash: _hashJid(resolvedJid), recipientVerified, messageId }, 'WA_MESSAGE_SENT');
+    logger.info(
+      {
+        jidHash,
+        resolvedJidHash: _hashJid(resolvedJid),
+        recipientVerified,
+        hasLid: Boolean(resolvedLid),
+        addressingMode: isLidOrHostedLid(resolvedJid) ? 'lid' : 'pn',
+        messageId,
+      },
+      'WA_MESSAGE_SENT',
+    );
     return {
       success: true,
       messageId,
@@ -1061,8 +1189,9 @@ export async function sendMessage(jid, message) {
     };
   } catch (err) {
     const { httpStatus, errorCategory, code, stage, details } = classifySendError(err, 'send_message');
+    const sessionPnJid = isLidOrHostedLid(resolvedJid) ? await resolvePnForLid(sock, resolvedJid) : resolvedJid;
     const sessionMeta = stage === 'session_lookup'
-      ? await getSafeSessionFileMeta(resolvedJid, resolvedLid)
+      ? await getSafeSessionFileMeta(sessionPnJid, resolvedLid)
       : {};
     logger.error(
       {
@@ -1071,7 +1200,7 @@ export async function sendMessage(jid, message) {
         resolvedMatchesInput: resolvedJid === jid,
         recipientVerified,
         hasLid: Boolean(resolvedLid),
-        addressingMode: resolvedJid.endsWith('@lid') ? 'lid' : 'pn',
+        addressingMode: isLidOrHostedLid(resolvedJid) ? 'lid' : 'pn',
         stage,
         err: details.errMessage,
         errName: details.errName,

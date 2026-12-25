@@ -18,6 +18,11 @@ process.env.NODE_ENV = 'test';
 
 const createdSockets = [];
 const mockSaveCreds = jest.fn(() => Promise.resolve());
+const mockForwardInboundMessage = jest.fn(() => Promise.resolve());
+const mockUseMultiFileAuthState = jest.fn(async () => ({
+  state: { creds: { me: null }, keys: {} },
+  saveCreds: mockSaveCreds,
+}));
 
 const DisconnectReason = {
   loggedOut: 401,
@@ -33,7 +38,17 @@ const mockMakeWASocket = jest.fn(() => {
     logout: jest.fn(() => Promise.resolve()),
     end: jest.fn(),
     sendMessage: jest.fn(() => Promise.resolve({ key: { id: 'MSG-123' } })),
+    // Mirror Baileys 7.3.0: onWhatsApp returns { jid, exists } with NO `lid` field
     onWhatsApp: jest.fn(async (jid) => [{ jid, exists: true }]),
+    signalRepository: {
+      lidMapping: {
+        getLIDForPN: jest.fn(async () => null),
+        getPNForLID: jest.fn(async () => null),
+        getLIDsForPNs: jest.fn(async () => null),
+        getPNsForLIDs: jest.fn(async () => null),
+        storeLIDPNMappings: jest.fn(async () => {}),
+      },
+    },
     user: { id: '919999999999:1@s.whatsapp.net', lid: '12345@lid' },
     ws: { close: jest.fn(), isOpen: true },
   };
@@ -41,16 +56,21 @@ const mockMakeWASocket = jest.fn(() => {
   return s;
 });
 
+jest.unstable_mockModule('../src/inboundForwarder.js', () => ({
+  forwardInboundMessage: mockForwardInboundMessage,
+}));
+
+// Mirror Baileys 7.3.0 exports: NO `isJidUser`
 jest.unstable_mockModule('@whiskeysockets/baileys', () => ({
   default: mockMakeWASocket,
-  useMultiFileAuthState: jest.fn(async () => ({
-    state: { creds: { me: null }, keys: {} },
-    saveCreds: mockSaveCreds,
-  })),
+  useMultiFileAuthState: mockUseMultiFileAuthState,
   DisconnectReason,
   fetchLatestBaileysVersion: jest.fn(async () => ({ version: [2, 3000, 1], isLatest: true })),
   makeCacheableSignalKeyStore: jest.fn((keys) => keys),
-  isJidUser: jest.fn((jid) => typeof jid === 'string' && jid.endsWith('@s.whatsapp.net')),
+  isPnUser: jest.fn((jid) => typeof jid === 'string' && jid.endsWith('@s.whatsapp.net')),
+  isLidUser: jest.fn((jid) => typeof jid === 'string' && jid.endsWith('@lid')),
+  isHostedPnUser: jest.fn((jid) => typeof jid === 'string' && jid.endsWith('@hosted')),
+  isHostedLidUser: jest.fn((jid) => typeof jid === 'string' && jid.endsWith('@hosted.lid')),
   jidDecode: jest.fn((jid) => {
     if (typeof jid !== 'string' || !jid.includes('@')) return undefined;
     const [left, server] = jid.split('@');
@@ -67,7 +87,7 @@ afterAll(async () => {
 });
 
 describe('whatsapp.js lifecycle & recovery', () => {
-  test('deduplicates concurrent initializeWhatsApp calls', async () => {
+  test('deduplicates concurrent initializeWhatsApp calls and omits deprecated printQRInTerminal', async () => {
     const beforeCount = createdSockets.length;
     await Promise.all([
       wa.initializeWhatsApp(),
@@ -75,6 +95,9 @@ describe('whatsapp.js lifecycle & recovery', () => {
       wa.initializeWhatsApp(),
     ]);
     expect(createdSockets.length - beforeCount).toBe(1);
+    expect(mockUseMultiFileAuthState).toHaveBeenCalledWith(tmpAuthDir);
+    const socketConfig = mockMakeWASocket.mock.calls[mockMakeWASocket.mock.calls.length - 1][0];
+    expect('printQRInTerminal' in socketConfig).toBe(false);
   });
 
   test('tracks QR generation and expiration without returning expired QR', async () => {
@@ -295,21 +318,167 @@ describe('whatsapp.js sendMessage, readiness & error classification', () => {
     expect(res.error).toContain('400');
   });
 
-  test('sendMessage uses canonical JID resolved by onWhatsApp', async () => {
+  test('sendMessage uses canonical PN JID resolved by onWhatsApp without assuming lid field', async () => {
     const active = createdSockets[createdSockets.length - 1];
     active.ws.isOpen = true;
     active.ws.readyState = undefined; // Simulate real Baileys WebSocketClient
     active.sendMessage.mockClear();
+    active.signalRepository.lidMapping.getLIDForPN.mockResolvedValueOnce('98765@lid');
     active.onWhatsApp.mockResolvedValueOnce([
-      { jid: '5511987654321@s.whatsapp.net', exists: true, lid: '98765@lid' },
+      { jid: '5511987654321@s.whatsapp.net', exists: true },
     ]);
 
     const res = await wa.sendMessage('551187654321@s.whatsapp.net', 'Hello BR');
     expect(res.success).toBe(true);
     expect(active.onWhatsApp).toHaveBeenCalledWith('551187654321@s.whatsapp.net');
+    expect(active.signalRepository.lidMapping.getLIDForPN).toHaveBeenCalledWith(
+      '5511987654321@s.whatsapp.net',
+      { useUSync: false },
+    );
     expect(active.sendMessage).toHaveBeenCalledWith(
       '5511987654321@s.whatsapp.net',
       { text: 'Hello BR' },
+    );
+  });
+
+  test('sendMessage accepts valid LID resolved by onWhatsApp without rejecting it', async () => {
+    const active = createdSockets[createdSockets.length - 1];
+    active.ws.isOpen = true;
+    active.ws.readyState = undefined;
+    active.sendMessage.mockClear();
+    active.onWhatsApp.mockResolvedValueOnce([
+      { jid: '7788990011@lid', exists: true },
+    ]);
+
+    const res = await wa.sendMessage('919876543210@s.whatsapp.net', 'Hello LID');
+    expect(res.success).toBe(true);
+    expect(active.sendMessage).toHaveBeenCalledWith(
+      '7788990011@lid',
+      { text: 'Hello LID' },
+    );
+  });
+
+  test('resolveLidForPn and resolvePnForLid use signalRepository.lidMapping safely', async () => {
+    const active = createdSockets[createdSockets.length - 1];
+    expect(wa.isSupportedUserJid('919876543210@s.whatsapp.net')).toBe(true);
+    expect(wa.isSupportedUserJid('123456@lid')).toBe(true);
+    expect(wa.isSupportedUserJid('123456:99@hosted')).toBe(true);
+    expect(wa.isSupportedUserJid('123456:99@hosted.lid')).toBe(true);
+    expect(wa.isSupportedUserJid('120363012345@g.us')).toBe(false);
+    expect(wa.isSupportedUserJid(null)).toBe(false);
+
+    // PN -> LID
+    active.signalRepository.lidMapping.getLIDForPN.mockResolvedValueOnce('987654321@lid');
+    expect(await wa.resolveLidForPn(active, '919876543210@s.whatsapp.net')).toBe('987654321@lid');
+
+    // Invalid value returned by mapping store is rejected (never fabricated)
+    active.signalRepository.lidMapping.getLIDForPN.mockResolvedValueOnce('not-a-lid');
+    expect(await wa.resolveLidForPn(active, '919876543210@s.whatsapp.net')).toBeNull();
+
+    // Non-PN input skips lookup
+    expect(await wa.resolveLidForPn(active, '987654321@lid')).toBeNull();
+
+    // Mapping store error returns null safely
+    active.signalRepository.lidMapping.getLIDForPN.mockRejectedValueOnce(new Error('store offline'));
+    expect(await wa.resolveLidForPn(active, '919876543210@s.whatsapp.net')).toBeNull();
+
+    // LID -> PN
+    active.signalRepository.lidMapping.getPNForLID.mockResolvedValueOnce('919876543210:0@s.whatsapp.net');
+    expect(await wa.resolvePnForLid(active, '987654321@lid')).toBe('919876543210:0@s.whatsapp.net');
+
+    // Uncached LID -> null
+    active.signalRepository.lidMapping.getPNForLID.mockResolvedValueOnce(null);
+    expect(await wa.resolvePnForLid(active, '999999999@lid')).toBeNull();
+
+    // Reverse lookup error returns null safely
+    active.signalRepository.lidMapping.getPNForLID.mockRejectedValueOnce(new Error('reverse fail'));
+    expect(await wa.resolvePnForLid(active, '987654321@lid')).toBeNull();
+  });
+
+  test('sendMessage does not auto-retry UNKNOWN or timeout send outcomes (no duplicate sends)', async () => {
+    const active = createdSockets[createdSockets.length - 1];
+    active.ws.isOpen = true;
+    active.ws.readyState = undefined;
+    active.sendMessage.mockClear();
+
+    const timeoutErr = Object.assign(new Error('Timed Out'), {
+      isBoom: true,
+      output: { statusCode: 408 },
+    });
+    active.sendMessage.mockRejectedValueOnce(timeoutErr);
+
+    const res = await wa.sendMessage('919876543210@s.whatsapp.net', 'Single attempt');
+    expect(res).toMatchObject({
+      success: false,
+      httpStatus: 504,
+      errorCategory: 'unknown',
+    });
+    expect(active.sendMessage).toHaveBeenCalledTimes(1);
+
+    active.sendMessage.mockClear();
+    active.sendMessage.mockRejectedValueOnce(new Error('Unexpected socket frame'));
+    const resUnknown = await wa.sendMessage('919876543210@s.whatsapp.net', 'Single attempt 2');
+    expect(resUnknown).toMatchObject({
+      success: false,
+      httpStatus: 500,
+      errorCategory: 'unknown',
+    });
+    expect(active.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  test('inbound messages.upsert resolves @lid using remoteJidAlt and lidMapping fallback', async () => {
+    const active = createdSockets[createdSockets.length - 1];
+    mockForwardInboundMessage.mockClear();
+
+    // Case 1: remoteJidAlt carries PN
+    active.ev.emit('messages.upsert', {
+      type: 'notify',
+      messages: [
+        {
+          key: {
+            id: 'IN-1',
+            fromMe: false,
+            remoteJid: '123456789@lid',
+            remoteJidAlt: '919876543210@s.whatsapp.net',
+          },
+          message: { conversation: 'Hi via alt' },
+          messageTimestamp: 1730550000,
+        },
+      ],
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(mockForwardInboundMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messageId: 'IN-1',
+        from: '919876543210@s.whatsapp.net',
+        body: 'Hi via alt',
+      }),
+    );
+
+    // Case 2: No remoteJidAlt -> fallback to signalRepository.lidMapping.getPNForLID
+    mockForwardInboundMessage.mockClear();
+    active.signalRepository.lidMapping.getPNForLID.mockResolvedValueOnce('919112233445:0@s.whatsapp.net');
+    active.ev.emit('messages.upsert', {
+      type: 'notify',
+      messages: [
+        {
+          key: {
+            id: 'IN-2',
+            fromMe: false,
+            remoteJid: '987654321@lid',
+          },
+          message: { conversation: 'Hi via map' },
+          messageTimestamp: 1730550001,
+        },
+      ],
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(mockForwardInboundMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messageId: 'IN-2',
+        from: '919112233445:0@s.whatsapp.net',
+        body: 'Hi via map',
+      }),
     );
   });
 
@@ -411,13 +580,14 @@ describe('whatsapp.js sendMessage, readiness & error classification', () => {
     });
   });
 
-  test('sendMessage classifies assertSessions bad-request error with session_lookup_failed', async () => {
+  test('sendMessage classifies assertSessions bad-request error with session_lookup_failed and counts Baileys 7.x LID session files', async () => {
     const active = createdSockets[createdSockets.length - 1];
     active.ws.isOpen = true;
     active.ws.readyState = undefined;
     active.onWhatsApp.mockResolvedValueOnce([
-      { jid: '919876543210@s.whatsapp.net', exists: true, lid: '9876543210@lid' },
+      { jid: '919876543210@s.whatsapp.net', exists: true },
     ]);
+    active.signalRepository.lidMapping.getLIDForPN.mockResolvedValueOnce('9876543210@lid');
     const sessionErr = Object.assign(new Error('bad-request'), {
       isBoom: true,
       output: { statusCode: 500 },
@@ -427,6 +597,7 @@ describe('whatsapp.js sendMessage, readiness & error classification', () => {
     active.sendMessage.mockRejectedValueOnce(sessionErr);
 
     await fs.writeFile(path.join(tmpAuthDir, 'session-919876543210.0.json'), '{}', 'utf8');
+    await fs.writeFile(path.join(tmpAuthDir, 'session-9876543210_1.0.json'), '{}', 'utf8');
     const res = await wa.sendMessage('919876543210@s.whatsapp.net', 'Hello');
     expect(res).toMatchObject({
       success: false,
