@@ -1,7 +1,9 @@
 import React from 'react';
 import { AssigneeSummaryItem } from '../types/dashboard';
 import { getStatusColor } from '../tokens';
-import { User, ChevronRight, BarChart2 } from 'lucide-react';
+import { getInitials } from '../lib/utils';
+import { ChevronRight, BarChart2 } from 'lucide-react';
+import { SectionHeader } from './ui/Primitives';
 
 interface Props {
   assignees: AssigneeSummaryItem[];
@@ -12,17 +14,14 @@ interface Props {
 
 export const AssigneeSummaryTable: React.FC<Props> = ({
   assignees,
-  campaignUniqueLeads,
   onSelectAssignee,
   onDrilldown,
 }) => {
-  // Extract all distinct statuses across all assignees
   const statusSet = new Set<string>();
   assignees.forEach((a) => {
     Object.keys(a.status_summary || {}).forEach((st) => statusSet.add(st));
   });
 
-  // Preferred canonical order, followed by other dynamic statuses
   const preferredOrder = [
     'Fresh Leads',
     'Presentation Scheduled',
@@ -44,7 +43,6 @@ export const AssigneeSummaryTable: React.FC<Props> = ({
       .sort(),
   ];
 
-  // Column totals across all assignees
   const columnTotals: Record<string, number> = {};
   orderedStatuses.forEach((st) => {
     columnTotals[st] = assignees.reduce((acc, a) => acc + (a.status_summary[st] || 0), 0);
@@ -52,39 +50,36 @@ export const AssigneeSummaryTable: React.FC<Props> = ({
   const grandTotalLeads = assignees.reduce((acc, a) => acc + a.total_leads, 0);
 
   return (
-    <div className="bg-[#12151D] border border-[#242938] rounded-[6px] overflow-hidden">
-      <div className="p-4 border-b border-[#242938] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-semibold text-[#E8EAED] uppercase tracking-wide flex items-center gap-2">
-            <BarChart2 className="h-4 w-4 text-[#5B8DEF]" />
-            Assignee Performance Breakdown
-          </h2>
-          <p className="text-xs text-[#8A8F9C] mt-0.5">
-            Click any assignee name to open deep-dive analytics. Click any count to view lead-level drilldown.
-          </p>
-        </div>
-        <span className="text-xs text-[#8A8F9C] font-mono">
-          {assignees.length} Assignees Active
-        </span>
-      </div>
+    <div className="tc-card overflow-hidden">
+      <SectionHeader
+        icon={<BarChart2 className="h-4 w-4 text-[var(--accent-primary)]" />}
+        title="Assignee Performance Breakdown"
+        description="Click any assignee name to open deep-dive analytics. Click any count to drill into leads."
+        actions={
+          <span className="text-[11.5px] text-[var(--text-muted)] font-mono">
+            <strong className="text-[var(--text-primary)]">{assignees.length}</strong> Active
+            Assignees
+          </span>
+        }
+      />
 
       <div className="overflow-x-auto">
-        <table className="w-full text-xs text-left border-collapse">
+        <table className="w-full text-[12px] text-left border-separate border-spacing-0">
           <thead>
-            <tr className="bg-[#1A1E29] border-b border-[#242938] text-[11px] uppercase tracking-wider text-[#8A8F9C] font-medium font-mono">
-              <th className="py-2.5 px-4 sticky left-0 z-20 bg-[#1A1E29] border-r border-[#242938] min-w-[200px]">
+            <tr className="bg-[#121A2C] text-[10.5px] uppercase tracking-[0.04em] text-[var(--text-muted)] font-semibold">
+              <th className="py-3 px-4 sticky left-0 z-20 bg-[#121A2C] border-r border-b border-[var(--border-default)] shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)] min-w-[210px]">
                 Assignee
               </th>
-              <th className="py-2.5 px-3 text-right font-mono border-r border-[#242938] min-w-[80px]">
+              <th className="py-3 px-3 text-right border-r border-b border-[var(--border-default)] min-w-[78px]">
                 Leads
               </th>
-              <th className="py-2.5 px-3 text-right font-mono border-r border-[#242938] min-w-[100px]">
+              <th className="py-3 px-3 text-right border-r border-b border-[var(--border-default)] min-w-[110px]">
                 % Share
               </th>
               {orderedStatuses.map((status) => (
                 <th
                   key={status}
-                  className="py-2.5 px-3 text-right border-r border-[#242938] whitespace-nowrap min-w-[90px]"
+                  className="py-3 px-3 text-right border-r border-b border-[var(--border-subtle)] whitespace-nowrap min-w-[96px]"
                   title={status}
                 >
                   <span className="flex items-center justify-end gap-1.5">
@@ -96,111 +91,110 @@ export const AssigneeSummaryTable: React.FC<Props> = ({
                   </span>
                 </th>
               ))}
-              <th className="py-2.5 px-3 text-center min-w-[60px]">Action</th>
+              <th className="py-3 px-3 text-center border-b border-[var(--border-default)] min-w-[60px]">
+                Open
+              </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#242938]">
+          <tbody>
             {assignees.map((assignee) => {
               const isUnassigned = assignee.assignee_id === 'unassigned';
               return (
-                <tr
-                  key={assignee.assignee_id}
-                  className="hover:bg-[#1A1E29]/60 transition-colors group"
-                >
-                  {/* Sticky Assignee Name */}
-                  <td className="py-2.5 px-4 sticky left-0 z-10 bg-[#12151D] group-hover:bg-[#1A1E29] transition-colors border-r border-[#242938]">
+                <tr key={assignee.assignee_id} className="group transition-colors hover:bg-[#161F33]/60">
+                  <td className="py-2.5 px-4 sticky left-0 z-10 bg-[#0F1523] group-hover:bg-[#161F33] transition-colors border-r border-b border-[var(--border-subtle)] shadow-[4px_0_12px_-4px_rgba(0,0,0,0.35)]">
                     <button
+                      type="button"
                       onClick={() => onSelectAssignee(assignee.assignee_id)}
-                      className="text-left font-medium text-[#E8EAED] hover:text-[#5B8DEF] transition flex items-center gap-2 cursor-pointer w-full"
+                      className="text-left font-medium text-[var(--text-primary)] hover:text-[#8BB3FA] transition flex items-center gap-2.5 cursor-pointer w-full"
                     >
                       <span
-                        className={`h-6 w-6 rounded-[4px] flex items-center justify-center shrink-0 text-[10px] font-mono ${
+                        className={`h-7 w-7 rounded-[7px] flex items-center justify-center shrink-0 text-[10.5px] font-mono font-semibold border ${
                           isUnassigned
-                            ? 'bg-[#8A8F9C]/20 text-[#8A8F9C]'
-                            : 'bg-[#5B8DEF]/15 text-[#5B8DEF] border border-[#5B8DEF]/30'
+                            ? 'bg-slate-400/10 text-[var(--text-muted)] border-[var(--border-default)]'
+                            : 'bg-[var(--accent-subtle)] text-[#8BB3FA] border-[var(--accent-border)]'
                         }`}
                       >
-                        {isUnassigned ? '—' : assignee.assignee_name.slice(0, 2).toUpperCase()}
+                        {isUnassigned ? '—' : getInitials(assignee.assignee_name)}
                       </span>
-                      <div className="truncate">
-                        <span className="block truncate text-xs">{assignee.assignee_name}</span>
-                        {assignee.telecrm_assignee_id && assignee.telecrm_assignee_id !== assignee.assignee_name && (
-                          <span className="block text-[10px] text-[#8A8F9C] truncate font-mono">
-                            {assignee.telecrm_assignee_id}
-                          </span>
-                        )}
+                      <div className="min-w-0">
+                        <span className="block truncate text-[12.5px]">{assignee.assignee_name}</span>
+                        {assignee.telecrm_assignee_id &&
+                          assignee.telecrm_assignee_id !== assignee.assignee_name && (
+                            <span className="block text-[10px] text-[var(--text-muted)] truncate font-mono">
+                              {assignee.telecrm_assignee_id}
+                            </span>
+                          )}
                       </div>
                     </button>
                   </td>
 
-                  {/* Total Leads (Clickable) */}
-                  <td className="py-2.5 px-3 text-right font-mono border-r border-[#242938]">
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums border-r border-b border-[var(--border-subtle)]">
                     <button
+                      type="button"
                       onClick={() =>
                         onDrilldown({
                           assignee: assignee.assignee_id,
                           title: `All Leads assigned to ${assignee.assignee_name}`,
                         })
                       }
-                      className="font-bold text-[#E8EAED] hover:text-[#5B8DEF] hover:underline cursor-pointer"
+                      className="font-semibold text-[var(--text-primary)] hover:text-[#8BB3FA] hover:underline cursor-pointer"
                       title="View all assigned leads"
                     >
                       {assignee.total_leads}
                     </button>
                   </td>
 
-                  {/* Campaign Share % */}
-                  <td className="py-2.5 px-3 text-right font-mono border-r border-[#242938]">
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums border-r border-b border-[var(--border-subtle)]">
                     <div className="flex items-center justify-end gap-2">
-                      <div className="w-12 bg-[#1A1E29] rounded-full h-1.5 overflow-hidden hidden sm:block">
+                      <div className="w-12 bg-white/[0.06] rounded-full h-1.5 overflow-hidden hidden sm:block">
                         <div
-                          className="bg-[#5B8DEF] h-1.5 rounded-full"
+                          className="bg-[var(--accent-primary)] h-full rounded-full"
                           style={{
                             width: `${Math.min(100, assignee.percentage_of_campaign)}%`,
                           }}
                         />
                       </div>
-                      <span className="font-semibold text-xs text-[#E8EAED]">
+                      <span className="font-medium text-[var(--text-secondary)]">
                         {assignee.percentage_of_campaign.toFixed(1)}%
                       </span>
                     </div>
                   </td>
 
-                  {/* Dynamic Status Columns */}
                   {orderedStatuses.map((status) => {
                     const count = assignee.status_summary[status] || 0;
                     return (
                       <td
                         key={status}
-                        className="py-2.5 px-3 text-right font-mono border-r border-[#242938]"
+                        className="py-2.5 px-3 text-right font-mono tabular-nums border-r border-b border-[var(--border-subtle)]"
                       >
                         {count > 0 ? (
                           <button
+                            type="button"
                             onClick={() =>
                               onDrilldown({
                                 assignee: assignee.assignee_id,
                                 currentStatus: status,
-                                title: `${assignee.assignee_name} • ${status} (${count} leads)`,
+                                title: `${assignee.assignee_name} · ${status} (${count} leads)`,
                               })
                             }
-                            className="font-medium text-[#E8EAED] hover:text-[#5B8DEF] hover:bg-[#5B8DEF]/10 px-1.5 py-0.5 rounded cursor-pointer transition"
+                            className="font-medium text-[var(--text-primary)] hover:text-[#8BB3FA] hover:bg-[var(--accent-subtle)] px-1.5 py-0.5 rounded-[5px] cursor-pointer transition"
                             title={`View ${count} ${status} leads for ${assignee.assignee_name}`}
                           >
                             {count}
                           </button>
                         ) : (
-                          <span className="text-[#565B68] select-none">—</span>
+                          <span className="text-[var(--text-disabled)] select-none">—</span>
                         )}
                       </td>
                     );
                   })}
 
-                  {/* Action */}
-                  <td className="py-2.5 px-3 text-center">
+                  <td className="py-2.5 px-3 text-center border-b border-[var(--border-subtle)]">
                     <button
+                      type="button"
                       onClick={() => onSelectAssignee(assignee.assignee_id)}
-                      className="p-1 text-[#8A8F9C] hover:text-[#5B8DEF] hover:bg-[#1A1E29] rounded transition cursor-pointer"
-                      title="Open Detail View"
+                      aria-label={`Open ${assignee.assignee_name} details`}
+                      className="p-1 text-[var(--text-muted)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-elevated)] rounded-[6px] transition cursor-pointer"
                     >
                       <ChevronRight className="h-4 w-4" />
                     </button>
@@ -210,24 +204,28 @@ export const AssigneeSummaryTable: React.FC<Props> = ({
             })}
           </tbody>
 
-          {/* Footer Total Row */}
           <tfoot>
-            <tr className="bg-[#1A1E29] font-mono text-xs font-bold border-t-2 border-[#242938] text-[#E8EAED]">
-              <td className="py-3 px-4 sticky left-0 z-20 bg-[#1A1E29] border-r border-[#242938]">
-                TOTAL
+            <tr className="bg-[#121A2C] font-mono text-[12px] font-semibold text-[var(--text-primary)]">
+              <td className="py-3 px-4 sticky left-0 z-20 bg-[#121A2C] border-r border-t border-[var(--border-default)] shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)] uppercase tracking-[0.04em] text-[10.5px] text-[var(--text-secondary)]">
+                Total
               </td>
-              <td className="py-3 px-3 text-right border-r border-[#242938] text-[#5B8DEF]">
+              <td className="py-3 px-3 text-right border-r border-t border-[var(--border-default)] text-[#8BB3FA] tabular-nums">
                 {grandTotalLeads}
               </td>
-              <td className="py-3 px-3 text-right border-r border-[#242938]">
+              <td className="py-3 px-3 text-right border-r border-t border-[var(--border-default)] text-[var(--success)] tabular-nums">
                 100.0%
               </td>
               {orderedStatuses.map((status) => (
-                <td key={status} className="py-3 px-3 text-right border-r border-[#242938]">
+                <td
+                  key={status}
+                  className="py-3 px-3 text-right border-r border-t border-[var(--border-default)] tabular-nums"
+                >
                   {columnTotals[status] || 0}
                 </td>
               ))}
-              <td className="py-3 px-3 text-center">—</td>
+              <td className="py-3 px-3 text-center border-t border-[var(--border-default)] text-[var(--text-muted)]">
+                —
+              </td>
             </tr>
           </tfoot>
         </table>

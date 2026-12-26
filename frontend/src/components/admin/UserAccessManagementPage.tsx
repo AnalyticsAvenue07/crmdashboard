@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ShieldCheck,
@@ -24,6 +24,8 @@ import { api } from '../../services/api';
 import { notifyToast } from '../../services/exportService';
 import { useAuth } from '../../context/AuthContext';
 import { AdminUserItem, AccountStatus, UserRole } from '../../types/auth';
+import { getInitials } from '../../lib/utils';
+import { EmptyState, Skeleton } from '../ui/Primitives';
 
 type TabKey = AccountStatus | 'ALL' | 'AUDIT';
 
@@ -47,27 +49,31 @@ function formatIST(iso?: string | null): string {
   }
 }
 
-function getStatusBadge(status: AccountStatus): { label: string; className: string } {
+function getStatusBadge(status: AccountStatus): { label: string; dot: string; className: string } {
   switch (status) {
     case 'ACTIVE':
       return {
         label: 'ACTIVE',
-        className: 'bg-[#3DD68C]/10 border-[#3DD68C]/35 text-[#3DD68C]',
+        dot: '#34D399',
+        className: 'bg-[var(--success-bg)] border-[var(--success-border)] text-[var(--success)]',
       };
     case 'PENDING':
       return {
         label: 'PENDING',
-        className: 'bg-[#5B8DEF]/10 border-[#5B8DEF]/35 text-[#5B8DEF]',
+        dot: '#60A5FA',
+        className: 'bg-[var(--info-bg)] border-[var(--info-border)] text-[var(--info)]',
       };
     case 'REJECTED':
       return {
         label: 'REJECTED',
-        className: 'bg-[#F0655B]/10 border-[#F0655B]/35 text-[#F0655B]',
+        dot: '#F16D6D',
+        className: 'bg-[var(--danger-bg)] border-[var(--danger-border)] text-[var(--danger)]',
       };
     case 'SUSPENDED':
       return {
         label: 'SUSPENDED',
-        className: 'bg-[#F0A25B]/10 border-[#F0A25B]/35 text-[#F0A25B]',
+        dot: '#F0B44C',
+        className: 'bg-[var(--warning-bg)] border-[var(--warning-border)] text-[var(--warning)]',
       };
   }
 }
@@ -77,24 +83,40 @@ function getRoleBadge(role: UserRole | null): { label: string; className: string
     case 'SUPER_ADMIN':
       return {
         label: 'SUPER ADMIN',
-        className: 'bg-[#A78BFA]/12 border-[#A78BFA]/40 text-[#C4B5FD]',
+        className: 'bg-[#A78BFA]/12 border-[#A78BFA]/35 text-[#C4B5FD]',
       };
     case 'ADMIN':
       return {
         label: 'ADMIN',
-        className: 'bg-[#5B8DEF]/10 border-[#5B8DEF]/35 text-[#5B8DEF]',
+        className: 'bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[#8BB3FA]',
       };
     case 'ASSIGNEE':
       return {
         label: 'ASSIGNEE',
-        className: 'bg-[#2DD4BF]/10 border-[#2DD4BF]/35 text-[#2DD4BF]',
+        className: 'bg-[#2DD4BF]/10 border-[#2DD4BF]/30 text-[#5EEAD4]',
       };
     default:
       return {
         label: 'UNASSIGNED',
-        className: 'bg-[#8A8F9C]/10 border-[#242938] text-[#8A8F9C]',
+        className: 'bg-slate-400/10 border-[var(--border-default)] text-[var(--text-muted)]',
       };
   }
+}
+
+function getAuditBadgeClass(action: string): string {
+  if (action.includes('APPROVED') || action.includes('RESTORED') || action.includes('SUCCESS')) {
+    return 'bg-[var(--success-bg)] border-[var(--success-border)] text-[var(--success)]';
+  }
+  if (action.includes('REJECTED') || action.includes('FAILED')) {
+    return 'bg-[var(--danger-bg)] border-[var(--danger-border)] text-[var(--danger)]';
+  }
+  if (action.includes('SUSPENDED')) {
+    return 'bg-[var(--warning-bg)] border-[var(--warning-border)] text-[var(--warning)]';
+  }
+  if (action.includes('ROLE_CHANGED') || action.includes('BOOTSTRAPPED')) {
+    return 'bg-[#A78BFA]/12 border-[#A78BFA]/35 text-[#C4B5FD]';
+  }
+  return 'bg-[var(--bg-secondary)] border-[var(--border-default)] text-[var(--text-secondary)]';
 }
 
 export const UserAccessManagementPage: React.FC = () => {
@@ -111,6 +133,15 @@ export const UserAccessManagementPage: React.FC = () => {
   const [actionReason, setActionReason] = useState('');
 
   const pageSize = 15;
+
+  useEffect(() => {
+    if (!pendingAction) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPendingAction(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingAction]);
 
   const {
     data: usersData,
@@ -295,21 +326,29 @@ export const UserAccessManagementPage: React.FC = () => {
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="bg-[#12151D] border border-[#242938] rounded-[8px] p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="h-11 w-11 rounded-[8px] bg-[#A78BFA]/10 border border-[#A78BFA]/35 flex items-center justify-center text-[#C4B5FD] shrink-0">
+      <div className="tc-card relative overflow-hidden p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div
+          className="absolute inset-0 pointer-events-none"
+          aria-hidden="true"
+          style={{
+            background:
+              'radial-gradient(ellipse 45% 100% at 4% 0%, rgba(167, 139, 250, 0.09), transparent 65%)',
+          }}
+        />
+        <div className="relative z-10 flex items-center gap-3.5">
+          <div className="h-11 w-11 rounded-[11px] bg-[#A78BFA]/12 border border-[#A78BFA]/35 flex items-center justify-center text-[#C4B5FD] shrink-0">
             <ShieldCheck className="h-5 w-5" />
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-base font-semibold text-[#E8EAED] uppercase tracking-wide">
+              <h2 className="text-[17px] font-semibold text-[var(--text-primary)] tracking-[-0.015em]">
                 User Access Management
               </h2>
-              <span className="px-2 py-0.5 rounded-[4px] bg-[#A78BFA]/10 border border-[#A78BFA]/35 text-[10px] font-mono font-semibold text-[#C4B5FD]">
+              <span className="px-2 py-0.5 rounded-[5px] bg-[#A78BFA]/12 border border-[#A78BFA]/35 text-[10px] font-mono font-semibold text-[#C4B5FD]">
                 SUPER ADMIN ONLY
               </span>
             </div>
-            <p className="text-xs text-[#8A8F9C] mt-0.5">
+            <p className="text-[12.5px] text-[var(--text-muted)] mt-0.5">
               Approve pending registrations, assign ADMIN or ASSIGNEE roles, manage account status,
               and review security audit history.
             </p>
@@ -319,34 +358,31 @@ export const UserAccessManagementPage: React.FC = () => {
         <button
           type="button"
           onClick={() => (activeTab === 'AUDIT' ? refetchAudit() : refetchUsers())}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#1A1E29] hover:bg-[#202533] border border-[#242938] text-xs font-medium text-[#E8EAED] transition cursor-pointer shrink-0 self-start md:self-auto"
+          className="tc-btn-secondary relative z-10 inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium cursor-pointer shrink-0 self-start md:self-auto"
         >
           <RefreshCw
-            className={`h-3.5 w-3.5 ${(isUsersFetching || isAuditFetching) ? 'animate-spin' : ''}`}
+            className={`h-3.5 w-3.5 ${isUsersFetching || isAuditFetching ? 'animate-spin' : ''}`}
           />
           Refresh
         </button>
       </div>
 
-      {/* Summary KPI Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
         {[
-          { label: 'Pending Approval', value: summary?.pending_count ?? 0, color: '#5B8DEF' },
-          { label: 'Active Users', value: summary?.active_count ?? 0, color: '#3DD68C' },
+          { label: 'Pending Approval', value: summary?.pending_count ?? 0, color: '#60A5FA' },
+          { label: 'Active Users', value: summary?.active_count ?? 0, color: '#34D399' },
           { label: 'Admins', value: summary?.admin_count ?? 0, color: '#5B8DEF' },
           { label: 'Assignees', value: summary?.assignee_count ?? 0, color: '#2DD4BF' },
-          { label: 'Suspended', value: summary?.suspended_count ?? 0, color: '#F0A25B' },
-          { label: 'Rejected', value: summary?.rejected_count ?? 0, color: '#F0655B' },
+          { label: 'Suspended', value: summary?.suspended_count ?? 0, color: '#F0B44C' },
+          { label: 'Rejected', value: summary?.rejected_count ?? 0, color: '#F16D6D' },
         ].map((kpi) => (
-          <div
-            key={kpi.label}
-            className="bg-[#12151D] border border-[#242938] rounded-[6px] p-3.5 space-y-1"
-          >
-            <span className="text-[10px] uppercase tracking-[0.04em] text-[#8A8F9C] font-mono block">
+          <div key={kpi.label} className="tc-card p-4 space-y-1.5">
+            <span className="text-[11px] font-medium text-[var(--text-muted)] block">
               {kpi.label}
             </span>
             <span
-              className="text-xl font-semibold font-mono tabular-nums block"
+              className="text-[24px] font-semibold font-mono tabular-nums block leading-none tracking-[-0.02em]"
               style={{ color: kpi.color }}
             >
               {kpi.value}
@@ -357,25 +393,25 @@ export const UserAccessManagementPage: React.FC = () => {
 
       {/* Role Permissions Legend */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <div className="bg-[#12151D] border border-[#242938] rounded-[6px] p-3.5 flex items-start gap-3">
-          <div className="h-8 w-8 rounded-[6px] bg-[#5B8DEF]/10 border border-[#5B8DEF]/30 flex items-center justify-center text-[#5B8DEF] shrink-0">
+        <div className="tc-card p-4 flex items-start gap-3">
+          <div className="h-9 w-9 rounded-[9px] bg-[var(--accent-subtle)] border border-[var(--accent-border)] flex items-center justify-center text-[var(--accent-primary)] shrink-0">
             <Shield className="h-4 w-4" />
           </div>
-          <div className="text-xs">
-            <p className="font-semibold text-[#E8EAED]">ADMIN ACCESS</p>
-            <p className="text-[#8A8F9C] text-[11px] mt-0.5 leading-snug">
-              Full CRM dashboard, analytics, leads, exports, WhatsApp & email messaging, and sync
-              triggers. Cannot manage user accounts or roles.
+          <div className="text-[12px]">
+            <p className="font-semibold text-[var(--text-primary)]">ADMIN Access</p>
+            <p className="text-[var(--text-muted)] text-[11.5px] mt-0.5 leading-relaxed">
+              Full CRM dashboard, analytics, leads, exports, WhatsApp &amp; email messaging, and
+              sync triggers. Cannot manage user accounts or roles.
             </p>
           </div>
         </div>
-        <div className="bg-[#12151D] border border-[#242938] rounded-[6px] p-3.5 flex items-start gap-3">
-          <div className="h-8 w-8 rounded-[6px] bg-[#2DD4BF]/10 border border-[#2DD4BF]/30 flex items-center justify-center text-[#2DD4BF] shrink-0">
+        <div className="tc-card p-4 flex items-start gap-3">
+          <div className="h-9 w-9 rounded-[9px] bg-[#2DD4BF]/10 border border-[#2DD4BF]/30 flex items-center justify-center text-[#5EEAD4] shrink-0">
             <Eye className="h-4 w-4" />
           </div>
-          <div className="text-xs">
-            <p className="font-semibold text-[#E8EAED]">ASSIGNEE ACCESS (Read-Only)</p>
-            <p className="text-[#8A8F9C] text-[11px] mt-0.5 leading-snug">
+          <div className="text-[12px]">
+            <p className="font-semibold text-[var(--text-primary)]">ASSIGNEE Access (Read-Only)</p>
+            <p className="text-[var(--text-muted)] text-[11.5px] mt-0.5 leading-relaxed">
               Strictly read-only dashboard analytics and aggregate charts. Blocked on backend from
               leads PII, WhatsApp, email, sync, and user management.
             </p>
@@ -383,10 +419,10 @@ export const UserAccessManagementPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Main Card: Tabs + Controls + Table */}
-      <div className="bg-[#12151D] border border-[#242938] rounded-[8px] overflow-hidden">
-        {/* Filter Tabs */}
-        <div className="flex items-center gap-1 overflow-x-auto border-b border-[#242938] px-3 pt-2 bg-[#0F131B]">
+      {/* Main Card: Tabs + Table */}
+      <div className="tc-card overflow-hidden">
+        {/* Tabs */}
+        <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar border-b border-[var(--border-subtle)] px-3 pt-1 bg-[var(--bg-nav)]">
           {tabs.map((tab) => {
             const active = activeTab === tab.key;
             return (
@@ -397,20 +433,20 @@ export const UserAccessManagementPage: React.FC = () => {
                   setActiveTab(tab.key);
                   setPage(1);
                 }}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium whitespace-nowrap border-b-2 transition cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-[12px] font-medium whitespace-nowrap border-b-2 transition cursor-pointer ${
                   active
-                    ? 'border-[#5B8DEF] text-[#5B8DEF]'
-                    : 'border-transparent text-[#8A8F9C] hover:text-[#E8EAED]'
+                    ? 'border-[var(--accent-primary)] text-[var(--text-primary)]'
+                    : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
                 }`}
               >
-                {tab.icon}
+                <span className={active ? 'text-[var(--accent-primary)]' : ''}>{tab.icon}</span>
                 <span>{tab.label}</span>
                 {typeof tab.count === 'number' && (
                   <span
-                    className={`px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono font-semibold ${
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold leading-none tabular-nums ${
                       tab.key === 'PENDING' && tab.count > 0
-                        ? 'bg-[#5B8DEF]/20 text-[#5B8DEF]'
-                        : 'bg-[#1A1E29] text-[#8A8F9C]'
+                        ? 'bg-[var(--accent-subtle)] text-[#8BB3FA] border border-[var(--accent-border)]'
+                        : 'bg-white/[0.06] text-[var(--text-muted)]'
                     }`}
                   >
                     {tab.count}
@@ -424,10 +460,9 @@ export const UserAccessManagementPage: React.FC = () => {
         {/* Users View */}
         {activeTab !== 'AUDIT' ? (
           <>
-            {/* Search Bar */}
-            <div className="p-3.5 border-b border-[#242938] flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#12151D]">
+            <div className="p-4 border-b border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="relative w-full sm:max-w-sm">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#565B68]" />
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-muted)] pointer-events-none" />
                 <input
                   type="text"
                   value={search}
@@ -435,51 +470,53 @@ export const UserAccessManagementPage: React.FC = () => {
                     setSearch(e.target.value);
                     setPage(1);
                   }}
-                  placeholder="Search users by name or email..."
-                  className="w-full pl-9 pr-3 py-1.5 bg-[#0B0E14] border border-[#242938] focus:border-[#5B8DEF] rounded-[6px] text-xs text-[#E8EAED] placeholder-[#565B68] focus:outline-none"
+                  placeholder="Search users by name or email…"
+                  className="tc-input w-full pl-9 pr-3 py-2 text-[12.5px]"
                 />
               </div>
-              <span className="text-[11px] font-mono text-[#8A8F9C]">
+              <span className="text-[11.5px] font-mono text-[var(--text-muted)] tabular-nums">
                 {usersData?.total ?? 0} account{(usersData?.total ?? 0) === 1 ? '' : 's'}
               </span>
             </div>
 
-            {/* Table */}
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
+              <table className="w-full text-left text-[12px] border-collapse">
                 <thead>
-                  <tr className="border-b border-[#242938] bg-[#161A24] text-[10px] uppercase tracking-[0.05em] text-[#8A8F9C] font-mono">
-                    <th className="px-4 py-3 font-medium">User ID</th>
-                    <th className="px-4 py-3 font-medium">Full Name</th>
+                  <tr className="border-b border-[var(--border-default)] bg-[#121A2C] text-[10.5px] uppercase tracking-[0.05em] text-[var(--text-muted)]">
+                    <th className="px-4 py-3 font-medium">User</th>
                     <th className="px-4 py-3 font-medium">Email Address</th>
-                    <th className="px-4 py-3 font-medium">Registration Date</th>
-                    <th className="px-4 py-3 font-medium">Account Status</th>
-                    <th className="px-4 py-3 font-medium">Assigned Role</th>
+                    <th className="px-4 py-3 font-medium">Registered</th>
+                    <th className="px-4 py-3 font-medium">Status</th>
+                    <th className="px-4 py-3 font-medium">Role</th>
                     <th className="px-4 py-3 font-medium text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#1C212E]">
+                <tbody className="divide-y divide-[var(--border-subtle)]">
                   {isUsersLoading ? (
                     Array.from({ length: 4 }).map((_, i) => (
-                      <tr key={i} className="animate-pulse">
-                        {Array.from({ length: 7 }).map((__, j) => (
+                      <tr key={i}>
+                        {Array.from({ length: 6 }).map((__, j) => (
                           <td key={j} className="px-4 py-3.5">
-                            <div className="h-3.5 rounded bg-[#1A1E29] w-20" />
+                            <Skeleton className="h-4 w-24" />
                           </td>
                         ))}
                       </tr>
                     ))
                   ) : isUsersError ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-10 text-center text-[#F0655B]">
+                      <td colSpan={6} className="px-4 py-12 text-center text-[var(--danger)]">
                         <AlertTriangle className="h-5 w-5 mx-auto mb-2" />
                         <p>{(usersError as Error)?.message || 'Failed to load users.'}</p>
                       </td>
                     </tr>
                   ) : !usersData || usersData.items.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-12 text-center text-[#565B68]">
-                        No users found in this view.
+                      <td colSpan={6}>
+                        <EmptyState
+                          icon={<Users className="h-5 w-5" />}
+                          title="No users in this view"
+                          description="There are no accounts matching this tab and search filter."
+                        />
                       </td>
                     </tr>
                   ) : (
@@ -491,86 +528,102 @@ export const UserAccessManagementPage: React.FC = () => {
                       const chosenRole = getSelectedRole(u);
 
                       return (
-                        <tr key={u.id} className="hover:bg-[#1A1E29]/50 transition">
-                          <td className="px-4 py-3 font-mono text-[#8A8F9C] tabular-nums">
-                            #{u.id}
-                          </td>
-                          <td className="px-4 py-3">
-                            <div className="font-medium text-[#E8EAED] flex items-center gap-1.5">
-                              <span>{u.full_name}</span>
-                              {isSelf && (
-                                <span className="text-[9px] font-mono px-1 py-0.5 rounded bg-[#5B8DEF]/15 text-[#5B8DEF]">
-                                  YOU
-                                </span>
-                              )}
+                        <tr
+                          key={u.id}
+                          className="hover:bg-[#161F33]/55 transition-colors"
+                        >
+                          <td className="px-4 py-3.5">
+                            <div className="flex items-center gap-3">
+                              <div className="h-8 w-8 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-default)] flex items-center justify-center text-[10.5px] font-mono font-semibold text-[var(--text-secondary)] shrink-0">
+                                {getInitials(u.full_name)}
+                              </div>
+                              <div>
+                                <div className="font-medium text-[var(--text-primary)] flex items-center gap-1.5 flex-wrap">
+                                  <span>{u.full_name}</span>
+                                  <span className="text-[10px] font-mono text-[var(--text-muted)]">
+                                    #{u.id}
+                                  </span>
+                                  {isSelf && (
+                                    <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded-[4px] bg-[var(--accent-subtle)] text-[#8BB3FA] border border-[var(--accent-border)]">
+                                      YOU
+                                    </span>
+                                  )}
+                                </div>
+                                {u.approved_by_email && (
+                                  <span className="text-[10.5px] text-[var(--text-muted)] font-mono block">
+                                    Approved by {u.approved_by_email}
+                                  </span>
+                                )}
+                                {u.rejection_reason && (
+                                  <span className="text-[10.5px] text-[var(--danger)] block mt-0.5">
+                                    Reason: {u.rejection_reason}
+                                  </span>
+                                )}
+                                {u.suspension_reason && (
+                                  <span className="text-[10.5px] text-[var(--warning)] block mt-0.5">
+                                    Reason: {u.suspension_reason}
+                                  </span>
+                                )}
+                              </div>
                             </div>
-                            {u.approved_by_email && (
-                              <span className="text-[10px] text-[#565B68] font-mono block">
-                                Approved by {u.approved_by_email}
-                              </span>
-                            )}
-                            {u.rejection_reason && (
-                              <span className="text-[10px] text-[#F0655B]/80 block mt-0.5">
-                                Reason: {u.rejection_reason}
-                              </span>
-                            )}
-                            {u.suspension_reason && (
-                              <span className="text-[10px] text-[#F0A25B]/90 block mt-0.5">
-                                Reason: {u.suspension_reason}
-                              </span>
-                            )}
                           </td>
-                          <td className="px-4 py-3 font-mono text-[#E8EAED]">{u.email}</td>
-                          <td className="px-4 py-3 font-mono text-[11px] text-[#8A8F9C] whitespace-nowrap">
+                          <td className="px-4 py-3.5 font-mono text-[var(--text-secondary)]">
+                            {u.email}
+                          </td>
+                          <td className="px-4 py-3.5 font-mono text-[11px] text-[var(--text-muted)] whitespace-nowrap">
                             {formatIST(u.created_at)}
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3.5">
                             <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-[4px] border text-[10px] font-mono font-semibold ${statusBadge.className}`}
+                              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[5px] border text-[10.5px] font-mono font-semibold whitespace-nowrap ${statusBadge.className}`}
                             >
+                              <span
+                                className="h-1.5 w-1.5 rounded-full"
+                                style={{ backgroundColor: statusBadge.dot }}
+                              />
                               {statusBadge.label}
                             </span>
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3.5">
                             <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-[4px] border text-[10px] font-mono font-semibold ${roleBadge.className}`}
+                              className={`inline-flex items-center px-2 py-0.5 rounded-[5px] border text-[10.5px] font-mono font-semibold whitespace-nowrap ${roleBadge.className}`}
                             >
                               {roleBadge.label}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-right">
+                          <td className="px-4 py-3.5 text-right">
                             {isProtectedSuper || isSelf ? (
-                              <span className="text-[10px] font-mono text-[#565B68]">
+                              <span className="text-[11px] font-mono text-[var(--text-muted)]">
                                 Protected
                               </span>
                             ) : u.account_status === 'PENDING' ? (
                               <div className="inline-flex flex-wrap items-center justify-end gap-2">
-                                <div className="inline-flex rounded-[5px] border border-[#242938] bg-[#0B0E14] p-0.5">
+                                <div className="inline-flex rounded-[7px] border border-[var(--border-default)] bg-[var(--bg-inset)] p-0.5">
                                   <button
                                     type="button"
                                     onClick={() =>
                                       setSelectedRoles((p) => ({ ...p, [u.id]: 'ADMIN' }))
                                     }
-                                    className={`px-2 py-1 rounded-[4px] text-[10px] font-mono font-semibold transition cursor-pointer ${
+                                    className={`px-2 py-1 rounded-[5px] text-[10px] font-mono font-semibold transition cursor-pointer ${
                                       chosenRole === 'ADMIN'
-                                        ? 'bg-[#5B8DEF]/20 text-[#5B8DEF]'
-                                        : 'text-[#8A8F9C] hover:text-[#E8EAED]'
+                                        ? 'bg-[var(--accent-subtle)] text-[#8BB3FA]'
+                                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                                     }`}
                                   >
-                                    ADMIN ACCESS
+                                    ADMIN
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() =>
                                       setSelectedRoles((p) => ({ ...p, [u.id]: 'ASSIGNEE' }))
                                     }
-                                    className={`px-2 py-1 rounded-[4px] text-[10px] font-mono font-semibold transition cursor-pointer ${
+                                    className={`px-2 py-1 rounded-[5px] text-[10px] font-mono font-semibold transition cursor-pointer ${
                                       chosenRole === 'ASSIGNEE'
-                                        ? 'bg-[#2DD4BF]/20 text-[#2DD4BF]'
-                                        : 'text-[#8A8F9C] hover:text-[#E8EAED]'
+                                        ? 'bg-[#2DD4BF]/15 text-[#5EEAD4]'
+                                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                                     }`}
                                   >
-                                    ASSIGNEE ACCESS
+                                    ASSIGNEE
                                   </button>
                                 </div>
                                 <button
@@ -582,9 +635,9 @@ export const UserAccessManagementPage: React.FC = () => {
                                       role: chosenRole,
                                     })
                                   }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] bg-[#3DD68C]/15 hover:bg-[#3DD68C]/25 border border-[#3DD68C]/35 text-[#3DD68C] text-[11px] font-medium transition cursor-pointer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[7px] bg-[var(--success-bg)] hover:bg-[#34D399]/20 border border-[var(--success-border)] text-[var(--success)] text-[11px] font-medium transition cursor-pointer whitespace-nowrap"
                                 >
-                                  <UserCheck className="h-3 w-3" />
+                                  <UserCheck className="h-3.5 w-3.5" />
                                   Approve as {chosenRole === 'ADMIN' ? 'Admin' : 'Assignee'}
                                 </button>
                                 <button
@@ -593,9 +646,9 @@ export const UserAccessManagementPage: React.FC = () => {
                                     setActionReason('');
                                     setPendingAction({ type: 'reject', user: u });
                                   }}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] bg-[#F0655B]/10 hover:bg-[#F0655B]/20 border border-[#F0655B]/35 text-[#F0655B] text-[11px] font-medium transition cursor-pointer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[7px] bg-[var(--danger-bg)] hover:bg-[#F16D6D]/20 border border-[var(--danger-border)] text-[var(--danger)] text-[11px] font-medium transition cursor-pointer whitespace-nowrap"
                                 >
-                                  <UserX className="h-3 w-3" />
+                                  <UserX className="h-3.5 w-3.5" />
                                   Reject
                                 </button>
                               </div>
@@ -610,9 +663,9 @@ export const UserAccessManagementPage: React.FC = () => {
                                       newRole: u.role === 'ADMIN' ? 'ASSIGNEE' : 'ADMIN',
                                     })
                                   }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] bg-[#5B8DEF]/10 hover:bg-[#5B8DEF]/20 border border-[#5B8DEF]/35 text-[#5B8DEF] text-[11px] font-medium transition cursor-pointer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[7px] bg-[var(--accent-subtle)] hover:bg-[#5B8DEF]/20 border border-[var(--accent-border)] text-[#8BB3FA] text-[11px] font-medium transition cursor-pointer whitespace-nowrap"
                                 >
-                                  <ArrowLeftRight className="h-3 w-3" />
+                                  <ArrowLeftRight className="h-3.5 w-3.5" />
                                   Switch to {u.role === 'ADMIN' ? 'Assignee' : 'Admin'}
                                 </button>
                                 <button
@@ -621,9 +674,9 @@ export const UserAccessManagementPage: React.FC = () => {
                                     setActionReason('');
                                     setPendingAction({ type: 'suspend', user: u });
                                   }}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] bg-[#F0A25B]/10 hover:bg-[#F0A25B]/20 border border-[#F0A25B]/35 text-[#F0A25B] text-[11px] font-medium transition cursor-pointer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[7px] bg-[var(--warning-bg)] hover:bg-[#F0B44C]/20 border border-[var(--warning-border)] text-[var(--warning)] text-[11px] font-medium transition cursor-pointer whitespace-nowrap"
                                 >
-                                  <Ban className="h-3 w-3" />
+                                  <Ban className="h-3.5 w-3.5" />
                                   Suspend
                                 </button>
                               </div>
@@ -631,13 +684,13 @@ export const UserAccessManagementPage: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => setPendingAction({ type: 'restore', user: u })}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] bg-[#3DD68C]/15 hover:bg-[#3DD68C]/25 border border-[#3DD68C]/35 text-[#3DD68C] text-[11px] font-medium transition cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[7px] bg-[var(--success-bg)] hover:bg-[#34D399]/20 border border-[var(--success-border)] text-[var(--success)] text-[11px] font-medium transition cursor-pointer whitespace-nowrap"
                               >
-                                <RotateCcw className="h-3 w-3" />
+                                <RotateCcw className="h-3.5 w-3.5" />
                                 Restore Account
                               </button>
                             ) : (
-                              <span className="text-[10px] font-mono text-[#565B68]">
+                              <span className="text-[11px] font-mono text-[var(--text-muted)]">
                                 Rejected
                               </span>
                             )}
@@ -650,28 +703,30 @@ export const UserAccessManagementPage: React.FC = () => {
               </table>
             </div>
 
-            {/* Pagination */}
             {usersData && usersData.total_pages > 1 && (
-              <div className="px-4 py-3 border-t border-[#242938] flex items-center justify-between text-xs text-[#8A8F9C]">
+              <div className="px-5 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-inset)] flex items-center justify-between text-[12px] text-[var(--text-muted)]">
                 <span className="font-mono">
-                  Page {usersData.page} of {usersData.total_pages}
+                  Page <strong className="text-[var(--text-primary)]">{usersData.page}</strong> of{' '}
+                  {usersData.total_pages}
                 </span>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     disabled={page <= 1}
                     onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    className="p-1.5 rounded border border-[#242938] bg-[#1A1E29] disabled:opacity-40 cursor-pointer"
+                    aria-label="Previous page"
+                    className="tc-btn-secondary p-1.5 disabled:opacity-35 cursor-pointer"
                   >
-                    <ChevronLeft className="h-3.5 w-3.5" />
+                    <ChevronLeft className="h-4 w-4" />
                   </button>
                   <button
                     type="button"
                     disabled={page >= usersData.total_pages}
                     onClick={() => setPage((p) => p + 1)}
-                    className="p-1.5 rounded border border-[#242938] bg-[#1A1E29] disabled:opacity-40 cursor-pointer"
+                    aria-label="Next page"
+                    className="tc-btn-secondary p-1.5 disabled:opacity-35 cursor-pointer"
                   >
-                    <ChevronRight className="h-3.5 w-3.5" />
+                    <ChevronRight className="h-4 w-4" />
                   </button>
                 </div>
               </div>
@@ -680,16 +735,17 @@ export const UserAccessManagementPage: React.FC = () => {
         ) : (
           /* Audit History View */
           <>
-            <div className="p-3.5 border-b border-[#242938] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs">
-                <span className="text-[#8A8F9C] font-mono text-[11px]">Action:</span>
+            <div className="p-4 border-b border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-[12px]">
+                <span className="text-[var(--text-muted)]">Action filter:</span>
                 <select
                   value={auditActionFilter}
                   onChange={(e) => {
                     setAuditActionFilter(e.target.value);
                     setAuditPage(1);
                   }}
-                  className="bg-[#0B0E14] border border-[#242938] rounded-[6px] px-2.5 py-1.5 text-xs text-[#E8EAED] outline-none font-mono"
+                  aria-label="Filter audit logs by action"
+                  className="tc-input px-2.5 py-1.5 text-[12px] font-mono cursor-pointer"
                 >
                   <option value="ALL">All Events</option>
                   <option value="USER_REGISTERED">USER_REGISTERED</option>
@@ -705,15 +761,15 @@ export const UserAccessManagementPage: React.FC = () => {
                   <option value="LOGOUT">LOGOUT</option>
                 </select>
               </div>
-              <span className="text-[11px] font-mono text-[#8A8F9C]">
+              <span className="text-[11.5px] font-mono text-[var(--text-muted)] tabular-nums">
                 {auditData?.total ?? 0} audit event{(auditData?.total ?? 0) === 1 ? '' : 's'}
               </span>
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
+              <table className="w-full text-left text-[12px] border-collapse">
                 <thead>
-                  <tr className="border-b border-[#242938] bg-[#161A24] text-[10px] uppercase tracking-[0.05em] text-[#8A8F9C] font-mono">
+                  <tr className="border-b border-[var(--border-default)] bg-[#121A2C] text-[10.5px] uppercase tracking-[0.05em] text-[var(--text-muted)]">
                     <th className="px-4 py-3 font-medium">Timestamp (IST)</th>
                     <th className="px-4 py-3 font-medium">Action</th>
                     <th className="px-4 py-3 font-medium">Actor</th>
@@ -723,53 +779,68 @@ export const UserAccessManagementPage: React.FC = () => {
                     <th className="px-4 py-3 font-medium">IP</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#1C212E]">
+                <tbody className="divide-y divide-[var(--border-subtle)]">
                   {isAuditLoading ? (
-                    <tr>
-                      <td colSpan={7} className="px-4 py-10 text-center text-[#8A8F9C] font-mono">
-                        Loading audit logs...
-                      </td>
-                    </tr>
+                    Array.from({ length: 5 }).map((_, i) => (
+                      <tr key={i}>
+                        {Array.from({ length: 7 }).map((__, j) => (
+                          <td key={j} className="px-4 py-3">
+                            <Skeleton className="h-4 w-20" />
+                          </td>
+                        ))}
+                      </tr>
+                    ))
                   ) : isAuditError ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-10 text-center text-[#F0655B]">
+                      <td colSpan={7} className="px-4 py-10 text-center text-[var(--danger)]">
                         Failed to load audit logs.
                       </td>
                     </tr>
                   ) : !auditData || auditData.items.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-10 text-center text-[#565B68]">
-                        No audit events recorded yet.
+                      <td colSpan={7}>
+                        <EmptyState
+                          icon={<History className="h-5 w-5" />}
+                          title="No audit events yet"
+                          description="Security and access management events will appear here."
+                        />
                       </td>
                     </tr>
                   ) : (
                     auditData.items.map((log) => (
-                      <tr key={log.id} className="hover:bg-[#1A1E29]/40 transition">
-                        <td className="px-4 py-2.5 font-mono text-[11px] text-[#8A8F9C] whitespace-nowrap">
+                      <tr
+                        key={log.id}
+                        className="hover:bg-[#161F33]/50 transition-colors"
+                      >
+                        <td className="px-4 py-3 font-mono text-[11px] text-[var(--text-muted)] whitespace-nowrap">
                           {formatIST(log.created_at)}
                         </td>
-                        <td className="px-4 py-2.5">
-                          <span className="px-2 py-0.5 rounded-[4px] bg-[#1A1E29] border border-[#242938] text-[10px] font-mono text-[#E8EAED]">
+                        <td className="px-4 py-3">
+                          <span
+                            className={`px-2 py-0.5 rounded-[5px] border text-[10px] font-mono font-semibold whitespace-nowrap ${getAuditBadgeClass(
+                              log.action,
+                            )}`}
+                          >
                             {log.action}
                           </span>
                         </td>
-                        <td className="px-4 py-2.5 font-mono text-[11px] text-[#E8EAED]">
+                        <td className="px-4 py-3 font-mono text-[11.5px] text-[var(--text-primary)]">
                           {log.actor_email || 'system'}
                         </td>
-                        <td className="px-4 py-2.5 font-mono text-[11px] text-[#8A8F9C]">
+                        <td className="px-4 py-3 font-mono text-[11.5px] text-[var(--text-secondary)]">
                           {log.target_email || '—'}
                         </td>
-                        <td className="px-4 py-2.5 font-mono text-[11px] text-[#8A8F9C]">
+                        <td className="px-4 py-3 font-mono text-[11px] text-[var(--text-secondary)] whitespace-nowrap">
                           {log.previous_role || log.new_role
                             ? `${log.previous_role || 'NONE'} → ${log.new_role || 'NONE'}`
                             : '—'}
                         </td>
-                        <td className="px-4 py-2.5 font-mono text-[11px] text-[#8A8F9C]">
+                        <td className="px-4 py-3 font-mono text-[11px] text-[var(--text-secondary)] whitespace-nowrap">
                           {log.previous_status || log.new_status
                             ? `${log.previous_status || 'NONE'} → ${log.new_status || 'NONE'}`
                             : '—'}
                         </td>
-                        <td className="px-4 py-2.5 font-mono text-[11px] text-[#565B68]">
+                        <td className="px-4 py-3 font-mono text-[11px] text-[var(--text-muted)]">
                           {log.ip_address || '—'}
                         </td>
                       </tr>
@@ -780,26 +851,29 @@ export const UserAccessManagementPage: React.FC = () => {
             </div>
 
             {auditData && auditData.total_pages > 1 && (
-              <div className="px-4 py-3 border-t border-[#242938] flex items-center justify-between text-xs text-[#8A8F9C]">
+              <div className="px-5 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-inset)] flex items-center justify-between text-[12px] text-[var(--text-muted)]">
                 <span className="font-mono">
-                  Page {auditData.page} of {auditData.total_pages}
+                  Page <strong className="text-[var(--text-primary)]">{auditData.page}</strong> of{' '}
+                  {auditData.total_pages}
                 </span>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     disabled={auditPage <= 1}
                     onClick={() => setAuditPage((p) => Math.max(1, p - 1))}
-                    className="p-1.5 rounded border border-[#242938] bg-[#1A1E29] disabled:opacity-40 cursor-pointer"
+                    aria-label="Previous audit page"
+                    className="tc-btn-secondary p-1.5 disabled:opacity-35 cursor-pointer"
                   >
-                    <ChevronLeft className="h-3.5 w-3.5" />
+                    <ChevronLeft className="h-4 w-4" />
                   </button>
                   <button
                     type="button"
                     disabled={auditPage >= auditData.total_pages}
                     onClick={() => setAuditPage((p) => p + 1)}
-                    className="p-1.5 rounded border border-[#242938] bg-[#1A1E29] disabled:opacity-40 cursor-pointer"
+                    aria-label="Next audit page"
+                    className="tc-btn-secondary p-1.5 disabled:opacity-35 cursor-pointer"
                   >
-                    <ChevronRight className="h-3.5 w-3.5" />
+                    <ChevronRight className="h-4 w-4" />
                   </button>
                 </div>
               </div>
@@ -811,38 +885,46 @@ export const UserAccessManagementPage: React.FC = () => {
       {/* Confirmation Modal */}
       {pendingAction && (
         <div
-          className="fixed inset-0 z-50 bg-[#0B0E14]/80 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#04070E]/80 backdrop-blur-sm flex items-center justify-center p-4 tc-fade-in"
           role="dialog"
           aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isMutating) setPendingAction(null);
+          }}
         >
-          <div className="w-full max-w-md bg-[#12151D] border border-[#242938] rounded-[10px] p-6 shadow-2xl space-y-4">
+          <div
+            className="w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-strong)] rounded-[14px] p-6 space-y-4 tc-scale-in"
+            style={{ boxShadow: 'var(--shadow-modal)' }}
+          >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="text-base font-semibold text-[#E8EAED]">
+                <h3 className="text-[16px] font-semibold text-[var(--text-primary)] tracking-[-0.015em]">
                   {pendingAction.type === 'approve' && 'Confirm User Approval'}
                   {pendingAction.type === 'reject' && 'Confirm Registration Rejection'}
                   {pendingAction.type === 'changeRole' && 'Confirm Role Change'}
                   {pendingAction.type === 'suspend' && 'Confirm Account Suspension'}
                   {pendingAction.type === 'restore' && 'Confirm Account Restoration'}
                 </h3>
-                <p className="text-[11px] font-mono text-[#8A8F9C] mt-0.5">
+                <p className="text-[11.5px] font-mono text-[var(--text-muted)] mt-0.5">
                   {pendingAction.user.full_name} ({pendingAction.user.email})
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setPendingAction(null)}
-                className="p-1 rounded hover:bg-[#1A1E29] text-[#8A8F9C] cursor-pointer"
+                aria-label="Close confirmation dialog"
+                className="tc-btn-secondary p-1.5 cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="p-3.5 rounded-[6px] bg-[#0B0E14] border border-[#242938] text-xs text-[#8A8F9C] leading-relaxed">
+            <div className="p-3.5 rounded-[10px] bg-[var(--bg-inset)] border border-[var(--border-default)] text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
               {pendingAction.type === 'approve' && (
                 <>
                   This will activate the account with{' '}
-                  <strong className="text-[#E8EAED]">{pendingAction.role}</strong> permissions.
+                  <strong className="text-[var(--text-primary)]">{pendingAction.role}</strong>{' '}
+                  permissions.
                   {pendingAction.role === 'ASSIGNEE'
                     ? ' The user will have strictly read-only dashboard analytics access.'
                     : ' The user will have normal CRM access including leads, WhatsApp, and email.'}
@@ -851,35 +933,38 @@ export const UserAccessManagementPage: React.FC = () => {
               {pendingAction.type === 'reject' && (
                 <>
                   This will mark the registration as{' '}
-                  <strong className="text-[#F0655B]">REJECTED</strong> and revoke any active
+                  <strong className="text-[var(--danger)]">REJECTED</strong> and revoke any active
                   restricted session.
                 </>
               )}
               {pendingAction.type === 'changeRole' && (
                 <>
                   This will change the user&apos;s role from{' '}
-                  <strong className="text-[#E8EAED]">{pendingAction.user.role}</strong> to{' '}
-                  <strong className="text-[#5B8DEF]">{pendingAction.newRole}</strong> immediately.
+                  <strong className="text-[var(--text-primary)]">{pendingAction.user.role}</strong>{' '}
+                  to <strong className="text-[#8BB3FA]">{pendingAction.newRole}</strong>{' '}
+                  immediately.
                 </>
               )}
               {pendingAction.type === 'suspend' && (
                 <>
-                  This will <strong className="text-[#F0A25B]">SUSPEND</strong> the account and
-                  immediately revoke all active sessions.
+                  This will <strong className="text-[var(--warning)]">SUSPEND</strong> the account
+                  and immediately revoke all active sessions.
                 </>
               )}
               {pendingAction.type === 'restore' && (
                 <>
                   This will restore the account to{' '}
-                  <strong className="text-[#3DD68C]">ACTIVE</strong> status with its previous role (
-                  <strong className="text-[#E8EAED]">{pendingAction.user.role}</strong>).
+                  <strong className="text-[var(--success)]">ACTIVE</strong> status with its previous
+                  role (
+                  <strong className="text-[var(--text-primary)]">{pendingAction.user.role}</strong>
+                  ).
                 </>
               )}
             </div>
 
             {(pendingAction.type === 'reject' || pendingAction.type === 'suspend') && (
               <div className="space-y-1.5">
-                <label className="block text-[11px] font-medium uppercase tracking-[0.04em] text-[#8A8F9C]">
+                <label className="block text-[11.5px] font-medium text-[var(--text-secondary)]">
                   Reason (optional)
                 </label>
                 <textarea
@@ -887,18 +972,18 @@ export const UserAccessManagementPage: React.FC = () => {
                   maxLength={500}
                   value={actionReason}
                   onChange={(e) => setActionReason(e.target.value)}
-                  placeholder="Enter an optional note recorded in the audit log..."
-                  className="w-full px-3 py-2 bg-[#0B0E14] border border-[#242938] focus:border-[#5B8DEF] rounded-[6px] text-xs text-[#E8EAED] placeholder-[#565B68] focus:outline-none resize-none"
+                  placeholder="Enter an optional note recorded in the audit log…"
+                  className="tc-input w-full px-3 py-2 text-[12.5px] resize-none"
                 />
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex items-center justify-end gap-2.5 pt-2">
               <button
                 type="button"
                 disabled={isMutating}
                 onClick={() => setPendingAction(null)}
-                className="px-3.5 py-2 rounded-[6px] bg-[#1A1E29] hover:bg-[#202533] border border-[#242938] text-xs font-medium text-[#E8EAED] cursor-pointer"
+                className="tc-btn-secondary px-4 py-2 text-[12.5px] font-medium cursor-pointer"
               >
                 Cancel
               </button>
@@ -906,12 +991,12 @@ export const UserAccessManagementPage: React.FC = () => {
                 type="button"
                 disabled={isMutating}
                 onClick={confirmPendingAction}
-                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-[6px] text-xs font-semibold transition cursor-pointer disabled:opacity-60 ${
+                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-[8px] text-[12.5px] font-semibold transition cursor-pointer disabled:opacity-60 ${
                   pendingAction.type === 'reject'
-                    ? 'bg-[#F0655B] hover:bg-[#dc574e] text-[#0B0E14]'
+                    ? 'bg-[var(--danger)] hover:brightness-105 text-[#070B14]'
                     : pendingAction.type === 'suspend'
-                    ? 'bg-[#F0A25B] hover:bg-[#df924c] text-[#0B0E14]'
-                    : 'bg-[#5B8DEF] hover:bg-[#4C7FE5] text-[#0B0E14]'
+                    ? 'bg-[var(--warning)] hover:brightness-105 text-[#070B14]'
+                    : 'tc-btn-primary'
                 }`}
               >
                 {isMutating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}

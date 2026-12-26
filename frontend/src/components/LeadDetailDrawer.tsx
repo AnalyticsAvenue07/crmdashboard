@@ -1,15 +1,33 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
-import { 
-  X, Phone, Mail, User, Calendar, Clock, ShieldCheck, 
-  MessageCircle, Send, Check, CheckCheck, AlertCircle, AlertTriangle,
-  XCircle, Loader2, ArrowUpRight, ArrowDownLeft, ChevronDown, ChevronUp, RefreshCw 
+import {
+  X,
+  Phone,
+  Mail,
+  Calendar,
+  Clock,
+  ShieldCheck,
+  MessageCircle,
+  Send,
+  Check,
+  CheckCheck,
+  AlertTriangle,
+  XCircle,
+  Loader2,
+  ArrowUpRight,
+  ArrowDownLeft,
+  ChevronDown,
+  ChevronUp,
+  RefreshCw,
+  Inbox,
 } from 'lucide-react';
 import { LeadDetail } from '../types/dashboard';
 import { CommunicationLogItem } from '../types/communication';
-import { TOKENS, getPillStyle, PILL_BASE_CLASSES } from '../tokens';
+import { getPillStyle, getStatusColor, PILL_BASE_CLASSES } from '../tokens';
+import { getInitials } from '../lib/utils';
 import { api } from '../services/api';
 import { SendEmailModal } from './SendEmailModal';
 import { SendWhatsAppModal } from './SendWhatsAppModal';
+import { CopyButton, EmptyState, Skeleton } from './ui/Primitives';
 
 interface LeadDetailDrawerProps {
   isOpen: boolean;
@@ -23,28 +41,28 @@ interface LeadDetailDrawerProps {
 type ActiveModal = null | 'email' | 'whatsapp';
 
 const STATUS_LABEL: Record<string, { label: string; color: string }> = {
-  SENT: { label: 'Sent', color: '#3DD68C' },
+  SENT: { label: 'Sent', color: '#34D399' },
   DELIVERED: { label: 'Delivered', color: '#2DD4BF' },
   RECEIVED: { label: 'Received', color: '#2DD4BF' },
-  PENDING: { label: 'Pending', color: '#5B8DEF' },
-  UNKNOWN: { label: 'Unknown', color: '#F0A25B' },
-  FAILED: { label: 'Failed', color: '#F0655B' },
+  PENDING: { label: 'Pending', color: '#60A5FA' },
+  UNKNOWN: { label: 'Unknown', color: '#F0B44C' },
+  FAILED: { label: 'Failed', color: '#F16D6D' },
 };
 
 function renderStatusIcon(status: string) {
   switch (status) {
     case 'DELIVERED':
-      return <CheckCheck className="h-2.5 w-2.5" />;
+      return <CheckCheck className="h-3 w-3" />;
     case 'SENT':
-      return <Check className="h-2.5 w-2.5" />;
+      return <Check className="h-3 w-3" />;
     case 'PENDING':
-      return <Clock className="h-2.5 w-2.5" />;
+      return <Clock className="h-3 w-3" />;
     case 'UNKNOWN':
-      return <AlertTriangle className="h-2.5 w-2.5" />;
+      return <AlertTriangle className="h-3 w-3" />;
     case 'FAILED':
-      return <XCircle className="h-2.5 w-2.5" />;
+      return <XCircle className="h-3 w-3" />;
     default:
-      return <ArrowUpRight className="h-2.5 w-2.5" />;
+      return <ArrowUpRight className="h-3 w-3" />;
   }
 }
 
@@ -74,10 +92,19 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
   const [retryingLogId, setRetryingLogId] = useState<number | null>(null);
 
   const toggleExpand = (id: number) => {
-    setExpandedLogs(prev => ({ ...prev, [id]: !prev[id] }));
+    setExpandedLogs((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  // Fetch communication history
+  // Close drawer on Escape (only when child messaging modal isn't open)
+  useEffect(() => {
+    if (!isOpen || activeModal !== null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, activeModal, onClose]);
+
   const loadHistory = useCallback(async (leadId: number, silent = false) => {
     if (!silent) setCommLoading(true);
     setCommError(null);
@@ -91,7 +118,6 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
     }
   }, []);
 
-  // Reset history when lead changes
   const prevLeadId = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (canCommunicate && lead && lead.id !== prevLeadId.current) {
@@ -103,7 +129,6 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
     }
   }, [canCommunicate, lead, loadHistory]);
 
-  // Auto-refresh communication history every 10 seconds while drawer is open
   useEffect(() => {
     if (!canCommunicate || !isOpen || !lead) return;
     const interval = setInterval(() => {
@@ -112,8 +137,7 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
     return () => clearInterval(interval);
   }, [canCommunicate, isOpen, lead, loadHistory]);
 
-  const handleMessageSent = (logId: number) => {
-    // Refresh history after a successful send
+  const handleMessageSent = (_logId: number) => {
     if (lead) loadHistory(lead.id);
   };
 
@@ -130,7 +154,9 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
         const jsonPart = msg.replace(/^API Error \d+:\s*/, '');
         const parsed = JSON.parse(jsonPart);
         detail = parsed.detail || msg;
-      } catch { /* use raw */ }
+      } catch {
+        // use raw message
+      }
       setCommError(detail);
     } finally {
       setRetryingLogId(null);
@@ -140,370 +166,520 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
 
   if (!isOpen) return null;
 
+  const filteredHistory = commHistory.filter(
+    (log) => channelFilter === 'all' || log.channel === channelFilter,
+  );
+
   return (
     <>
-      <div className="fixed inset-0 z-50 bg-[#0B0E14]/80 backdrop-blur-sm flex justify-end">
-        <div className="w-full max-w-xl bg-[#12151D] border-l border-[#242938] h-full flex flex-col shadow-2xl animate-in slide-in-from-right duration-200">
-          {/* Header — 16px Padding & Hairline Bottom Border */}
-          <div className="p-4 border-b border-[#242938] flex items-center justify-between bg-[#12151D]">
-            <div>
-              <h2 className="text-[15px] font-semibold text-[#E8EAED] tracking-tight">
-                {lead?.name || 'Lead Details'}
-              </h2>
-              <p className="text-[11px] text-[#5B8DEF] font-mono mt-0.5">
-                TeleCRM ID: {lead?.telecrm_lead_id}
-              </p>
+      <div
+        className="fixed inset-0 z-50 bg-[#04070E]/75 backdrop-blur-sm flex justify-end tc-fade-in"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={lead?.name || 'Lead Details'}
+          className="w-full max-w-[600px] bg-[var(--bg-card)] border-l border-[var(--border-default)] h-full flex flex-col tc-slide-right"
+          style={{ boxShadow: 'var(--shadow-modal)' }}
+        >
+          {/* Sticky Profile Header */}
+          <div className="px-5 py-4 border-b border-[var(--border-subtle)] bg-[var(--bg-nav)] flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div
+                className="h-11 w-11 rounded-[12px] flex items-center justify-center font-mono font-semibold text-[13px] shrink-0 text-[#8BB3FA]"
+                style={{
+                  background:
+                    'linear-gradient(135deg, rgba(91,141,239,0.22) 0%, rgba(124,131,253,0.14) 100%)',
+                  border: '1px solid rgba(91,141,239,0.35)',
+                }}
+              >
+                {lead ? getInitials(lead.name) : '—'}
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-[17px] font-semibold text-[var(--text-primary)] tracking-[-0.015em] truncate">
+                  {isLoading ? 'Loading lead…' : lead?.name || 'Lead Details'}
+                </h2>
+                {lead?.telecrm_lead_id && (
+                  <div className="flex items-center gap-1 mt-0.5">
+                    <span className="text-[11.5px] text-[var(--text-muted)] font-mono truncate">
+                      ID: <span className="text-[#8BB3FA]">{lead.telecrm_lead_id}</span>
+                    </span>
+                    <CopyButton value={lead.telecrm_lead_id} label="Copy TeleCRM ID" />
+                  </div>
+                )}
+              </div>
             </div>
+
             <button
+              type="button"
               onClick={onClose}
-              className="p-1 rounded-[4px] bg-[#1A1E29] hover:bg-[#202533] text-[#8A8F9C] hover:text-[#E8EAED] border border-[#242938] transition cursor-pointer"
+              aria-label="Close lead details"
+              className="tc-btn-secondary p-1.5 cursor-pointer shrink-0"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
 
           {isLoading ? (
-            <div className="py-20 text-center text-[#8A8F9C] text-xs animate-pulse font-mono">
-              Loading lead profile and timeline...
+            <div className="flex-1 p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <Skeleton className="h-20 rounded-[10px]" />
+                <Skeleton className="h-20 rounded-[10px]" />
+              </div>
+              <Skeleton className="h-28 rounded-[10px]" />
+              <Skeleton className="h-20 rounded-[10px]" />
+              <Skeleton className="h-40 rounded-[10px]" />
             </div>
           ) : !lead ? (
-            <div className="py-20 text-center text-[#565B68] text-xs">
-              Lead not found.
-            </div>
+            <EmptyState
+              icon={<Inbox className="h-5 w-5" />}
+              title="Lead not found"
+              description="This lead record could not be loaded or is no longer available."
+            />
           ) : (
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {/* Quick Profile Cards */}
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <div className="p-3 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
-                  <span className="text-[#8A8F9C] block text-[10px] uppercase tracking-[0.04em]">Current Status</span>
-                  <span className="mt-1 inline-block">
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              {/* Quick Profile Stat Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="p-3.5 rounded-[10px] bg-[var(--bg-secondary)]/55 border border-[var(--border-default)]">
+                  <span className="text-[10.5px] font-medium text-[var(--text-muted)] uppercase tracking-[0.05em] block">
+                    Current Status
+                  </span>
+                  <div className="mt-2">
                     <span className={PILL_BASE_CLASSES} style={getPillStyle(lead.current_status)}>
+                      <span
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{ backgroundColor: getStatusColor(lead.current_status) }}
+                      />
                       {lead.current_status}
                     </span>
-                  </span>
-                  <span className="block text-[10px] text-[#565B68] font-mono mt-1">
-                    In status for {lead.days_in_current_status} days
+                  </div>
+                  <span className="block text-[11px] text-[var(--text-muted)] font-mono mt-2 tabular-nums">
+                    In status for {lead.days_in_current_status}d
                   </span>
                 </div>
-                <div className="p-3 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
-                  <span className="text-[#8A8F9C] block text-[10px] uppercase tracking-[0.04em]">Assignee</span>
+
+                <div className="p-3.5 rounded-[10px] bg-[var(--bg-secondary)]/55 border border-[var(--border-default)]">
+                  <span className="text-[10.5px] font-medium text-[var(--text-muted)] uppercase tracking-[0.05em] block">
+                    Assignee
+                  </span>
                   {onAssigneeClick && lead.assignee ? (
                     <button
+                      type="button"
                       onClick={() => {
                         onAssigneeClick(lead.assignee_id ? String(lead.assignee_id) : lead.assignee);
                         onClose();
                       }}
-                      className="font-semibold text-[#5B8DEF] hover:underline text-sm mt-1 block text-left truncate cursor-pointer"
+                      className="font-semibold text-[#8BB3FA] hover:text-white text-[14px] mt-1.5 inline-flex items-center gap-1 text-left truncate max-w-full cursor-pointer transition-colors"
                       title="View Assignee Performance"
                     >
-                      {lead.assignee_name || lead.assignee || 'Unassigned'} →
+                      <span className="truncate">{lead.assignee_name || lead.assignee || 'Unassigned'}</span>
+                      <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
                     </button>
                   ) : (
-                    <span className="font-semibold text-[#E8EAED] text-sm mt-1 block">
+                    <span className="font-semibold text-[var(--text-primary)] text-[14px] mt-1.5 block truncate">
                       {lead.assignee_name || lead.assignee || 'Unassigned'}
                     </span>
                   )}
-                  <span className="block text-[10px] text-[#565B68] font-mono mt-1">
-                    Total Lead Age: {lead.age_days} days
+                  <span className="block text-[11px] text-[var(--text-muted)] font-mono mt-2 tabular-nums">
+                    Total lead age: {lead.age_days}d
                   </span>
                 </div>
               </div>
 
-              {/* Contact Details */}
-              <div className="p-3 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938] space-y-2 text-xs">
-                <h3 className="font-semibold text-[#E8EAED] text-[11px] uppercase tracking-[0.04em]">Contact Information</h3>
-                <div className="space-y-1 text-[#8A8F9C]">
-                  <div className="flex items-center gap-2">
-                    <Phone className="h-3.5 w-3.5 text-[#565B68]" />
-                    <span className="font-mono text-[#E8EAED] tabular-nums">{lead.phone || 'No phone'}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Mail className="h-3.5 w-3.5 text-[#565B68]" />
-                    <span className="text-[#E8EAED]">{lead.email || 'No email'}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Calendar className="h-3.5 w-3.5 text-[#565B68]" />
-                    <span className="font-mono">{lead.created_on_ist}</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* ── Communication Action Buttons (Admin & Super Admin only) ── */}
-              {canCommunicate && (
-              <>
-              <div className="p-3 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938] space-y-2">
-                <h3 className="font-semibold text-[#E8EAED] text-[11px] uppercase tracking-[0.04em]">
-                  Send Message
+              {/* Contact Information */}
+              <div className="p-4 rounded-[10px] bg-[var(--bg-secondary)]/55 border border-[var(--border-default)] space-y-2.5">
+                <h3 className="font-semibold text-[var(--text-primary)] text-[11px] uppercase tracking-[0.05em]">
+                  Contact Information
                 </h3>
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => setActiveModal('email')}
-                    disabled={!lead.email}
-                    title={!lead.email ? 'No email address on record' : `Send email to ${lead.email}`}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#5B8DEF]/10 hover:bg-[#5B8DEF]/20 text-[#5B8DEF] border border-[#5B8DEF]/30 hover:border-[#5B8DEF]/50 text-[12px] font-medium transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    <Mail className="h-3.5 w-3.5" />
-                    Send Email
-                  </button>
-                  <button
-                    onClick={() => setActiveModal('whatsapp')}
-                    disabled={!lead.phone}
-                    title={!lead.phone ? 'No phone number on record' : `Send WhatsApp to ${lead.phone}`}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#3DD68C]/10 hover:bg-[#3DD68C]/20 text-[#3DD68C] border border-[#3DD68C]/30 hover:border-[#3DD68C]/50 text-[12px] font-medium transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    <MessageCircle className="h-3.5 w-3.5" />
-                    Send WhatsApp
-                  </button>
-                </div>
-                {!lead.email && (
-                  <p className="text-[10px] text-[#565B68]">Email button disabled — no email address on record.</p>
-                )}
-                {!lead.phone && (
-                  <p className="text-[10px] text-[#565B68]">WhatsApp button disabled — no phone number on record.</p>
-                )}
-              </div>
-
-              {/* ── Communication History ── */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <h3 className="font-semibold text-[#E8EAED] text-[11px] uppercase tracking-[0.04em] flex items-center gap-1.5">
-                    <Send className="h-3.5 w-3.5 text-[#5B8DEF]" />
-                    Communication History
-                  </h3>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => lead && loadHistory(lead.id)}
-                      disabled={commLoading}
-                      title="Refresh communication history"
-                      className="p-1 rounded-[4px] hover:bg-[#1A1E29] text-[#8A8F9C] hover:text-[#E8EAED] transition cursor-pointer disabled:opacity-40"
-                    >
-                      <RefreshCw className={`h-3 w-3 ${commLoading ? 'animate-spin text-[#5B8DEF]' : ''}`} />
-                    </button>
-                    <span className="text-[10px] text-[#8A8F9C] font-mono">
-                      {commHistory.length} Records
+                <div className="divide-y divide-[var(--border-subtle)] text-[12.5px]">
+                  <div className="flex items-center justify-between gap-2 py-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Phone className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" />
+                      <span className="font-mono text-[var(--text-primary)] tabular-nums truncate">
+                        {lead.phone || 'No phone on record'}
+                      </span>
+                    </div>
+                    {lead.phone && <CopyButton value={lead.phone} label="Copy phone" />}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 py-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Mail className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" />
+                      <span className="text-[var(--text-primary)] truncate">
+                        {lead.email || 'No email on record'}
+                      </span>
+                    </div>
+                    {lead.email && <CopyButton value={lead.email} label="Copy email" />}
+                  </div>
+                  <div className="flex items-center gap-2.5 py-2">
+                    <Calendar className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" />
+                    <span className="font-mono text-[12px] text-[var(--text-secondary)]">
+                      Created {lead.created_on_ist}
                     </span>
                   </div>
                 </div>
-
-                {/* Filter Tabs */}
-                {commHistory.length > 0 && (
-                  <div className="flex items-center gap-1.5 pb-1">
-                    <button
-                      onClick={() => setChannelFilter('all')}
-                      className={`px-2 py-0.5 rounded-[4px] text-[10px] font-mono transition cursor-pointer ${
-                        channelFilter === 'all'
-                          ? 'bg-[#5B8DEF]/20 text-[#5B8DEF] border border-[#5B8DEF]/40'
-                          : 'bg-[#1A1E29]/60 text-[#8A8F9C] border border-[#242938] hover:text-[#E8EAED]'
-                      }`}
-                    >
-                      All ({commHistory.length})
-                    </button>
-                    <button
-                      onClick={() => setChannelFilter('email')}
-                      className={`px-2 py-0.5 rounded-[4px] text-[10px] font-mono transition cursor-pointer flex items-center gap-1 ${
-                        channelFilter === 'email'
-                          ? 'bg-[#5B8DEF]/20 text-[#5B8DEF] border border-[#5B8DEF]/40'
-                          : 'bg-[#1A1E29]/60 text-[#8A8F9C] border border-[#242938] hover:text-[#E8EAED]'
-                      }`}
-                    >
-                      <Mail className="h-2.5 w-2.5" /> Email ({commHistory.filter(c => c.channel === 'email').length})
-                    </button>
-                    <button
-                      onClick={() => setChannelFilter('whatsapp')}
-                      className={`px-2 py-0.5 rounded-[4px] text-[10px] font-mono transition cursor-pointer flex items-center gap-1 ${
-                        channelFilter === 'whatsapp'
-                          ? 'bg-[#3DD68C]/20 text-[#3DD68C] border border-[#3DD68C]/40'
-                          : 'bg-[#1A1E29]/60 text-[#8A8F9C] border border-[#242938] hover:text-[#E8EAED]'
-                      }`}
-                    >
-                      <MessageCircle className="h-2.5 w-2.5" /> WhatsApp ({commHistory.filter(c => c.channel === 'whatsapp').length})
-                    </button>
-                  </div>
-                )}
-
-                {commLoading && commHistory.length === 0 && (
-                  <div className="flex items-center gap-2 text-[11px] text-[#565B68] py-2">
-                    <Loader2 className="h-3 w-3 animate-spin" /> Loading history…
-                  </div>
-                )}
-                {commError && (
-                  <p className="text-[11px] text-[#F0655B]">{commError}</p>
-                )}
-                {!commLoading && !commError && commHistory.length === 0 && (
-                  <p className="text-[11px] text-[#565B68]">No messages yet (neither outgoing nor incoming).</p>
-                )}
-                {commHistory.length > 0 && (
-                  <div className="space-y-2">
-                    {commHistory
-                      .filter(log => channelFilter === 'all' || log.channel === channelFilter)
-                      .map(log => {
-                        const isInbound = log.direction === 'INBOUND' || log.status === 'RECEIVED';
-                        const st = STATUS_LABEL[log.status] || (
-                          isInbound 
-                            ? { label: 'Received', color: '#2DD4BF' } 
-                            : { label: log.status, color: '#8A8F9C' }
-                        );
-                        const isExpanded = !!expandedLogs[log.id];
-                        const bodyText = log.body || '';
-                        const isLong = bodyText.length > 140;
-
-                        return (
-                          <div
-                            key={log.id}
-                            className={`p-2.5 rounded-[6px] border space-y-1.5 transition ${
-                              isInbound 
-                                ? 'bg-[#131A26]/80 border-[#2DD4BF]/25 hover:border-[#2DD4BF]/40' 
-                                : 'bg-[#1A1E29]/60 border-[#242938] hover:border-[#2E3547]'
-                            }`}
-                          >
-                            {/* Card Header: Channel | Direction/Status + Timestamp */}
-                            <div className="flex items-center justify-between text-[11px]">
-                              <div className="flex items-center gap-1.5">
-                                {log.channel === 'email' ? (
-                                  <Mail className="h-3 w-3 text-[#5B8DEF]" />
-                                ) : (
-                                  <MessageCircle className="h-3 w-3 text-[#3DD68C]" />
-                                )}
-                                <span className="font-semibold text-[#E8EAED] capitalize">
-                                  {log.channel === 'email' ? 'Email' : 'WhatsApp'}
-                                </span>
-                                <span className="text-[#565B68] text-[10px]">|</span>
-                                {isInbound ? (
-                                  <span
-                                    className="text-[10px] px-1.5 py-0.5 rounded-[3px] font-mono font-medium flex items-center gap-1"
-                                    style={{ color: '#2DD4BF', backgroundColor: '#2DD4BF18', border: '1px solid #2DD4BF33' }}
-                                  >
-                                    <ArrowDownLeft className="h-2.5 w-2.5" /> Received
-                                  </span>
-                                ) : (
-                                  <span
-                                    className="text-[10px] px-1.5 py-0.5 rounded-[3px] font-mono font-medium flex items-center gap-1"
-                                    style={{ color: st.color, backgroundColor: st.color + '18', border: `1px solid ${st.color}33` }}
-                                  >
-                                    {renderStatusIcon(log.status)} {st.label}
-                                  </span>
-                                )}
-                              </div>
-                              <span className="text-[10px] text-[#565B68] font-mono">
-                                {formatTimestamp(log.received_at || log.sent_at || log.requested_at)}
-                              </span>
-                            </div>
-
-                            {/* Contact: From (inbound) or To (outbound) */}
-                            <div className="text-[11px] text-[#8A8F9C] font-mono flex items-center gap-1">
-                              <span className="text-[#565B68]">{isInbound ? 'From:' : 'To:'}</span>
-                              <span className="text-[#E8EAED] truncate">
-                                {isInbound ? (log.sender || log.recipient) : log.recipient}
-                              </span>
-                            </div>
-
-                            {/* Subject (email only) */}
-                            {log.subject && (
-                              <div className="text-[11px] text-[#8A8F9C]">
-                                <span className="text-[#565B68] font-mono text-[10px]">Subject: </span>
-                                <span className="text-[#E8EAED] font-medium">{log.subject}</span>
-                              </div>
-                            )}
-
-                            {/* Message Body */}
-                            {bodyText && (
-                              <div className="text-[11px] text-[#A0A5B5] bg-[#0E121A]/60 p-2 rounded-[4px] border border-[#202533]">
-                                <span className="text-[#565B68] font-mono text-[10px] block mb-0.5">Message:</span>
-                                <div className="whitespace-pre-wrap break-words font-sans text-[11px] text-[#D1D5DB] leading-relaxed">
-                                  {isExpanded || !isLong ? bodyText : `${bodyText.slice(0, 140)}...`}
-                                </div>
-                                {isLong && (
-                                  <button
-                                    onClick={() => toggleExpand(log.id)}
-                                    className="mt-1 text-[10px] text-[#5B8DEF] hover:underline flex items-center gap-0.5 cursor-pointer"
-                                  >
-                                    {isExpanded ? (
-                                      <>Show less <ChevronUp className="h-2.5 w-2.5" /></>
-                                    ) : (
-                                      <>Show full message <ChevronDown className="h-2.5 w-2.5" /></>
-                                    )}
-                                  </button>
-                                )}
-                              </div>
-                            )}
-
-                            {/* Failure reason + explicit retry for FAILED outbound WhatsApp */}
-                            {log.failure_reason && (
-                              <div className="text-[10px] text-[#F0655B] bg-[#F0655B]/10 p-1.5 rounded-[4px] border border-[#F0655B]/20 font-mono flex items-start justify-between gap-2">
-                                <span className="break-words">Error: {log.failure_reason}</span>
-                                {!isInbound && log.channel === 'whatsapp' && log.status === 'FAILED' && (
-                                  <button
-                                    onClick={() => handleRetryWhatsApp(log.id)}
-                                    disabled={retryingLogId === log.id}
-                                    className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-[3px] bg-[#F0655B]/20 hover:bg-[#F0655B]/30 border border-[#F0655B]/40 text-[#F0655B] font-medium cursor-pointer disabled:opacity-50"
-                                  >
-                                    {retryingLogId === log.id ? (
-                                      <><Loader2 className="h-2.5 w-2.5 animate-spin" /> Retrying…</>
-                                    ) : (
-                                      <><RefreshCw className="h-2.5 w-2.5" /> Retry</>
-                                    )}
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                            {!log.failure_reason && !isInbound && log.channel === 'whatsapp' && log.status === 'FAILED' && (
-                              <div className="flex justify-end">
-                                <button
-                                  onClick={() => handleRetryWhatsApp(log.id)}
-                                  disabled={retryingLogId === log.id}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[3px] bg-[#F0655B]/20 hover:bg-[#F0655B]/30 border border-[#F0655B]/40 text-[#F0655B] text-[10px] font-mono font-medium cursor-pointer disabled:opacity-50"
-                                >
-                                  {retryingLogId === log.id ? (
-                                    <><Loader2 className="h-2.5 w-2.5 animate-spin" /> Retrying…</>
-                                  ) : (
-                                    <><RefreshCw className="h-2.5 w-2.5" /> Retry</>
-                                  )}
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                  </div>
-                )}
               </div>
-              </>
+
+              {/* Communication Actions & History (Admin & Super Admin only) */}
+              {canCommunicate && (
+                <>
+                  <div className="p-4 rounded-[10px] bg-[var(--bg-secondary)]/55 border border-[var(--border-default)] space-y-3">
+                    <h3 className="font-semibold text-[var(--text-primary)] text-[11px] uppercase tracking-[0.05em]">
+                      Send Message
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setActiveModal('email')}
+                        disabled={!lead.email}
+                        title={
+                          !lead.email
+                            ? 'No email address on record'
+                            : `Send email to ${lead.email}`
+                        }
+                        className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-[8px] bg-[var(--accent-subtle)] hover:bg-[#5B8DEF]/18 text-[#8BB3FA] border border-[var(--accent-border)] text-[12.5px] font-semibold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <Mail className="h-4 w-4" />
+                        Send Email
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveModal('whatsapp')}
+                        disabled={!lead.phone}
+                        title={
+                          !lead.phone
+                            ? 'No phone number on record'
+                            : `Send WhatsApp to ${lead.phone}`
+                        }
+                        className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-[8px] bg-[var(--success-bg)] hover:bg-[#34D399]/18 text-[var(--success)] border border-[var(--success-border)] text-[12.5px] font-semibold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <MessageCircle className="h-4 w-4" />
+                        Send WhatsApp
+                      </button>
+                    </div>
+                    {(!lead.email || !lead.phone) && (
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        {!lead.email && !lead.phone
+                          ? 'No email or phone number recorded for this lead.'
+                          : !lead.email
+                          ? 'Email disabled — no email address on record.'
+                          : 'WhatsApp disabled — no phone number on record.'}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Communication History */}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-semibold text-[var(--text-primary)] text-[11px] uppercase tracking-[0.05em] flex items-center gap-2">
+                        <Send className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                        Communication History
+                      </h3>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => lead && loadHistory(lead.id)}
+                          disabled={commLoading}
+                          title="Refresh communication history"
+                          aria-label="Refresh communication history"
+                          className="p-1.5 rounded-[6px] hover:bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition cursor-pointer disabled:opacity-40"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${
+                              commLoading ? 'animate-spin text-[var(--accent-primary)]' : ''
+                            }`}
+                          />
+                        </button>
+                        <span className="text-[11px] text-[var(--text-muted)] font-mono tabular-nums">
+                          {commHistory.length} records
+                        </span>
+                      </div>
+                    </div>
+
+                    {commHistory.length > 0 && (
+                      <div className="inline-flex items-center gap-1 p-0.5 rounded-[8px] bg-[var(--bg-inset)] border border-[var(--border-default)]">
+                        {(
+                          [
+                            { key: 'all', label: `All (${commHistory.length})` },
+                            {
+                              key: 'email',
+                              label: `Email (${commHistory.filter((c) => c.channel === 'email').length})`,
+                              icon: Mail,
+                            },
+                            {
+                              key: 'whatsapp',
+                              label: `WhatsApp (${commHistory.filter((c) => c.channel === 'whatsapp').length})`,
+                              icon: MessageCircle,
+                            },
+                          ] as const
+                        ).map((tab) => {
+                          const active = channelFilter === tab.key;
+                          const Icon = 'icon' in tab ? tab.icon : null;
+                          return (
+                            <button
+                              key={tab.key}
+                              type="button"
+                              onClick={() => setChannelFilter(tab.key)}
+                              className={`px-2.5 py-1 rounded-[6px] text-[11px] font-medium transition cursor-pointer inline-flex items-center gap-1.5 ${
+                                active
+                                  ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm'
+                                  : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                              }`}
+                            >
+                              {Icon && <Icon className="h-3 w-3" />}
+                              <span>{tab.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {commLoading && commHistory.length === 0 && (
+                      <div className="space-y-2">
+                        <Skeleton className="h-20 rounded-[10px]" />
+                        <Skeleton className="h-20 rounded-[10px]" />
+                      </div>
+                    )}
+
+                    {commError && (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-2 p-3 rounded-[8px] bg-[var(--danger-bg)] border border-[var(--danger-border)] text-[12px] text-[var(--danger)]"
+                      >
+                        <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                        <span>{commError}</span>
+                      </div>
+                    )}
+
+                    {!commLoading && !commError && commHistory.length === 0 && (
+                      <div className="rounded-[10px] border border-dashed border-[var(--border-default)] bg-[var(--bg-inset)]/60 py-8 px-4 text-center">
+                        <MessageCircle className="h-5 w-5 text-[var(--text-muted)] mx-auto mb-2" />
+                        <p className="text-[12.5px] font-medium text-[var(--text-secondary)]">
+                          No messages yet
+                        </p>
+                        <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                          Send an email or WhatsApp message above to start a conversation.
+                        </p>
+                      </div>
+                    )}
+
+                    {commHistory.length > 0 && filteredHistory.length === 0 && (
+                      <p className="text-[12px] text-[var(--text-muted)] py-4 text-center">
+                        No {channelFilter} messages recorded for this lead.
+                      </p>
+                    )}
+
+                    {filteredHistory.length > 0 && (
+                      <div className="space-y-2.5">
+                        {filteredHistory.map((log) => {
+                          const isInbound = log.direction === 'INBOUND' || log.status === 'RECEIVED';
+                          const st =
+                            STATUS_LABEL[log.status] ||
+                            (isInbound
+                              ? { label: 'Received', color: '#2DD4BF' }
+                              : { label: log.status, color: '#9BA7BC' });
+                          const isExpanded = !!expandedLogs[log.id];
+                          const bodyText = log.body || '';
+                          const isLong = bodyText.length > 160;
+
+                          return (
+                            <div
+                              key={log.id}
+                              className={`p-3.5 rounded-[10px] border space-y-2 transition-colors ${
+                                isInbound
+                                  ? 'bg-[#0D1E27]/60 border-[#2DD4BF]/25 hover:border-[#2DD4BF]/40'
+                                  : 'bg-[var(--bg-secondary)]/55 border-[var(--border-default)] hover:border-[var(--border-strong)]'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  {log.channel === 'email' ? (
+                                    <Mail className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                                  ) : (
+                                    <MessageCircle className="h-3.5 w-3.5 text-[var(--success)]" />
+                                  )}
+                                  <span className="font-semibold text-[var(--text-primary)] capitalize">
+                                    {log.channel === 'email' ? 'Email' : 'WhatsApp'}
+                                  </span>
+                                  {isInbound ? (
+                                    <span
+                                      className="text-[10px] px-1.5 py-0.5 rounded-[5px] font-mono font-medium inline-flex items-center gap-1"
+                                      style={{
+                                        color: '#2DD4BF',
+                                        backgroundColor: 'rgba(45,212,191,0.12)',
+                                        border: '1px solid rgba(45,212,191,0.28)',
+                                      }}
+                                    >
+                                      <ArrowDownLeft className="h-2.5 w-2.5" /> Received
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className="text-[10px] px-1.5 py-0.5 rounded-[5px] font-mono font-medium inline-flex items-center gap-1"
+                                      style={{
+                                        color: st.color,
+                                        backgroundColor: `${st.color}18`,
+                                        border: `1px solid ${st.color}40`,
+                                      }}
+                                    >
+                                      {renderStatusIcon(log.status)} {st.label}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-[10.5px] text-[var(--text-muted)] font-mono shrink-0">
+                                  {formatTimestamp(log.received_at || log.sent_at || log.requested_at)}
+                                </span>
+                              </div>
+
+                              <div className="text-[11.5px] text-[var(--text-secondary)] font-mono flex items-center gap-1.5 min-w-0">
+                                <span className="text-[var(--text-muted)] shrink-0">
+                                  {isInbound ? 'From:' : 'To:'}
+                                </span>
+                                <span className="text-[var(--text-primary)] truncate">
+                                  {isInbound ? log.sender || log.recipient : log.recipient}
+                                </span>
+                              </div>
+
+                              {log.subject && (
+                                <div className="text-[12px]">
+                                  <span className="text-[var(--text-muted)] font-mono text-[10.5px]">
+                                    Subject:{' '}
+                                  </span>
+                                  <span className="text-[var(--text-primary)] font-medium">
+                                    {log.subject}
+                                  </span>
+                                </div>
+                              )}
+
+                              {bodyText && (
+                                <div className="bg-[var(--bg-inset)] p-3 rounded-[8px] border border-[var(--border-subtle)]">
+                                  <div className="whitespace-pre-wrap break-words text-[12px] text-[var(--text-secondary)] leading-relaxed">
+                                    {isExpanded || !isLong
+                                      ? bodyText
+                                      : `${bodyText.slice(0, 160)}…`}
+                                  </div>
+                                  {isLong && (
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleExpand(log.id)}
+                                      className="mt-1.5 text-[11px] text-[#8BB3FA] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      {isExpanded ? (
+                                        <>
+                                          Show less <ChevronUp className="h-3 w-3" />
+                                        </>
+                                      ) : (
+                                        <>
+                                          Show full message <ChevronDown className="h-3 w-3" />
+                                        </>
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+
+                              {log.failure_reason && (
+                                <div className="text-[11px] text-[var(--danger)] bg-[var(--danger-bg)] p-2.5 rounded-[7px] border border-[var(--danger-border)] font-mono flex items-start justify-between gap-2">
+                                  <span className="break-words">Error: {log.failure_reason}</span>
+                                  {!isInbound &&
+                                    log.channel === 'whatsapp' &&
+                                    log.status === 'FAILED' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRetryWhatsApp(log.id)}
+                                        disabled={retryingLogId === log.id}
+                                        className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] bg-[var(--danger)]/15 hover:bg-[var(--danger)]/25 border border-[var(--danger-border)] text-[var(--danger)] font-medium cursor-pointer disabled:opacity-50"
+                                      >
+                                        {retryingLogId === log.id ? (
+                                          <>
+                                            <Loader2 className="h-3 w-3 animate-spin" /> Retrying…
+                                          </>
+                                        ) : (
+                                          <>
+                                            <RefreshCw className="h-3 w-3" /> Retry
+                                          </>
+                                        )}
+                                      </button>
+                                    )}
+                                </div>
+                              )}
+
+                              {!log.failure_reason &&
+                                !isInbound &&
+                                log.channel === 'whatsapp' &&
+                                log.status === 'FAILED' && (
+                                  <div className="flex justify-end">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRetryWhatsApp(log.id)}
+                                      disabled={retryingLogId === log.id}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] bg-[var(--danger-bg)] hover:bg-[var(--danger)]/20 border border-[var(--danger-border)] text-[var(--danger)] text-[11px] font-mono font-medium cursor-pointer disabled:opacity-50"
+                                    >
+                                      {retryingLogId === log.id ? (
+                                        <>
+                                          <Loader2 className="h-3 w-3 animate-spin" /> Retrying…
+                                        </>
+                                      ) : (
+                                        <>
+                                          <RefreshCw className="h-3 w-3" /> Retry
+                                        </>
+                                      )}
+                                    </button>
+                                  </div>
+                                )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </>
               )}
 
-              {/* Historical Status Timeline */}
-              <div className="space-y-2.5">
+              {/* Reconstructed Status Timeline */}
+              <div className="space-y-3 pt-1">
                 <div className="flex items-center justify-between">
-                  <h3 className="font-semibold text-[#E8EAED] text-[11px] uppercase tracking-[0.04em] flex items-center gap-1.5">
-                    <Clock className="h-3.5 w-3.5 text-[#5B8DEF]" />
+                  <h3 className="font-semibold text-[var(--text-primary)] text-[11px] uppercase tracking-[0.05em] flex items-center gap-2">
+                    <Clock className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
                     Reconstructed Status Timeline
                   </h3>
-                  <span className="text-[10px] text-[#8A8F9C] font-mono">
-                    {lead.timeline.length} Events Logged
+                  <span className="text-[11px] text-[var(--text-muted)] font-mono tabular-nums">
+                    {lead.timeline.length} events
                   </span>
                 </div>
 
-                <div className="relative pl-5 space-y-3 before:absolute before:left-2 before:top-2 before:bottom-2 before:w-px before:bg-[#242938]">
-                  {lead.timeline.map((item, idx) => (
-                    <div key={idx} className="relative">
-                      <div className="absolute -left-[19px] top-1.5 h-2 w-2 rounded-full bg-[#5B8DEF] ring-2 ring-[#12151D]" />
-                      <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938] space-y-1">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-medium text-[#E8EAED]">
-                            {item.previous_status ? `${item.previous_status} → ${item.status}` : item.status}
-                          </span>
-                          <span className="text-[10px] text-[#5B8DEF] font-mono">
-                            {item.status_changed_at_ist}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-3 text-[10px] text-[#565B68]">
-                          <span>Source: {item.source}</span>
-                          <span className="flex items-center gap-1 text-[#3DD68C]">
-                            <ShieldCheck className="h-3 w-3" /> Confidence: {item.history_confidence}
-                          </span>
+                <div className="relative pl-6 space-y-2.5 before:absolute before:left-[9px] before:top-3 before:bottom-3 before:w-px before:bg-[var(--border-default)]">
+                  {lead.timeline.map((item, idx) => {
+                    const dotColor = getStatusColor(item.status);
+                    return (
+                      <div key={idx} className="relative">
+                        <div
+                          className="absolute -left-[20px] top-3.5 h-2.5 w-2.5 rounded-full ring-4 ring-[var(--bg-card)]"
+                          style={{ backgroundColor: dotColor }}
+                        />
+                        <div className="p-3 rounded-[9px] bg-[var(--bg-secondary)]/55 border border-[var(--border-default)] space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                            <span className="font-medium text-[var(--text-primary)]">
+                              {item.previous_status
+                                ? `${item.previous_status} → ${item.status}`
+                                : item.status}
+                            </span>
+                            <span className="text-[10.5px] text-[#8BB3FA] font-mono">
+                              {item.status_changed_at_ist}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-muted)]">
+                            <span>Source: {item.source}</span>
+                            <span className="inline-flex items-center gap-1 text-[var(--success)]">
+                              <ShieldCheck className="h-3 w-3" />
+                              Confidence: {item.history_confidence}
+                            </span>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </div>

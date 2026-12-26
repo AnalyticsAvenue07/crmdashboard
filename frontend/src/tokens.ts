@@ -1,6 +1,6 @@
 /**
- * Design Tokens — TeleCRM Campaign Intelligence UI Redesign
- * Single source of truth for surface colors, typography, semantic status mapping,
+ * Design Tokens — TeleCRM Campaign Intelligence
+ * Single source of truth for midnight-navy surfaces, typography, semantic status mapping,
  * spacing, and standardized badge/pill styling.
  */
 
@@ -8,77 +8,106 @@ import React from 'react';
 
 export const TOKENS = {
   colors: {
-    // Base surfaces (near-black, not pure black)
     surface: {
-      page: '#0B0E14',
-      card: '#12151D',
-      inset: '#1A1E29',
-      elevated: '#202533',
-      border: '#242938',
-      borderSubtle: '#1C212E',
+      page: '#070B14',
+      nav: '#0A0F1C',
+      card: '#0F1523',
+      secondary: '#131B2E',
+      inset: '#0B101D',
+      elevated: '#182238',
+      border: 'rgba(148, 163, 184, 0.14)',
+      borderSubtle: 'rgba(148, 163, 184, 0.08)',
+      borderStrong: 'rgba(148, 163, 184, 0.24)',
     },
-    // Text hierarchy (No pure white)
     text: {
-      primary: '#E8EAED',
-      secondary: '#8A8F9C',
-      disabled: '#565B68',
+      primary: '#F1F5F9',
+      secondary: '#9BA7BC',
+      muted: '#718099',
+      disabled: '#4B566B',
     },
-    // Single accent color (Linear/Stripe blue)
     accent: {
       DEFAULT: '#5B8DEF',
-      hover: '#4C7FE5',
-      subtle: 'rgba(91, 141, 239, 0.08)',
+      indigo: '#7C83FD',
+      hover: '#4C7EE6',
+      subtle: 'rgba(91, 141, 239, 0.10)',
       border: 'rgba(91, 141, 239, 0.30)',
     },
-    // Semantic status colors — exactly 3 mapped by meaning
     semantic: {
       positive: {
-        color: '#3DD68C',
-        bg: 'rgba(61, 214, 140, 0.08)',
-        border: 'rgba(61, 214, 140, 0.30)',
-        borderSubtle: 'rgba(61, 214, 140, 0.15)',
+        color: '#34D399',
+        bg: 'rgba(52, 211, 153, 0.10)',
+        border: 'rgba(52, 211, 153, 0.28)',
+        borderSubtle: 'rgba(52, 211, 153, 0.16)',
       },
       neutral: {
-        color: '#5B8DEF',
-        bg: 'rgba(91, 141, 239, 0.08)',
-        border: 'rgba(91, 141, 239, 0.30)',
-        borderSubtle: 'rgba(91, 141, 239, 0.15)',
+        color: '#60A5FA',
+        bg: 'rgba(96, 165, 250, 0.10)',
+        border: 'rgba(96, 165, 250, 0.28)',
+        borderSubtle: 'rgba(96, 165, 250, 0.16)',
+      },
+      info: {
+        color: '#60A5FA',
+        bg: 'rgba(96, 165, 250, 0.10)',
+        border: 'rgba(96, 165, 250, 0.28)',
+        borderSubtle: 'rgba(96, 165, 250, 0.16)',
+      },
+      warning: {
+        color: '#F0B44C',
+        bg: 'rgba(240, 180, 76, 0.10)',
+        border: 'rgba(240, 180, 76, 0.30)',
+        borderSubtle: 'rgba(240, 180, 76, 0.16)',
       },
       negative: {
-        color: '#F0655B',
-        bg: 'rgba(240, 101, 91, 0.08)',
-        border: 'rgba(240, 101, 91, 0.30)',
-        borderSubtle: 'rgba(240, 101, 91, 0.15)',
+        color: '#F16D6D',
+        bg: 'rgba(241, 109, 109, 0.10)',
+        border: 'rgba(241, 109, 109, 0.30)',
+        borderSubtle: 'rgba(241, 109, 109, 0.16)',
       },
       muted: {
-        color: '#8A8F9C',
-        bg: 'rgba(138, 143, 156, 0.08)',
-        border: 'rgba(138, 143, 156, 0.30)',
-        borderSubtle: 'rgba(138, 143, 156, 0.15)',
+        color: '#94A3B8',
+        bg: 'rgba(148, 163, 184, 0.08)',
+        border: 'rgba(148, 163, 184, 0.22)',
+        borderSubtle: 'rgba(148, 163, 184, 0.12)',
       },
     },
   },
   typography: {
-    fontSans: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
-    fontMono: "'JetBrains Mono', 'IBM Plex Mono', monospace",
+    fontSans: "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+    fontMono: "'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace",
   },
   spacing: {
     unit: 8,
   },
 } as const;
 
-export type SemanticType = 'positive' | 'neutral' | 'negative' | 'muted';
+export type SemanticType = 'positive' | 'neutral' | 'info' | 'warning' | 'negative' | 'muted';
 
 /**
- * Maps any CRM lead status, audit badge, or workflow state to exactly one of 3 semantic types:
- * - Positive: Won, Presentation Done, Verified, Complete, 100% Invariant
- * - Neutral: Scheduled, Fresh, Callback, Future Prospect, In-progress, Syncing
- * - Negative: Lost, Not Interested, Fee Pending overdue, Call Not Picked, Discrepancy, Failed
+ * Distinct refined chart colors per canonical CRM status for strong visual differentiation
+ * in donuts, stacked area charts, and bar visualizations.
+ */
+export const STATUS_CHART_COLORS: Record<string, string> = {
+  'Won': '#34D399',
+  'Presentation Done': '#2DD4BF',
+  'Presentation Scheduled': '#5B8DEF',
+  'Fresh Leads': '#7C83FD',
+  'Fresh': '#7C83FD',
+  'Call Back Later': '#60A5FA',
+  'Future Prospect': '#A78BFA',
+  'Fee Pending': '#F0B44C',
+  'Call Not Picked': '#D99B52',
+  'Lost': '#F16D6D',
+  'Not Interested': '#E05260',
+  'Wrong Number': '#64748B',
+};
+
+/**
+ * Maps any CRM lead status, audit badge, or workflow state to its semantic category.
  */
 export function getStatusSemanticType(status: string): SemanticType {
-  const s = status.trim().toLowerCase();
+  const s = (status || '').trim().toLowerCase();
 
-  // Positive
+  // Positive / Success / Verified
   if (
     s === 'won' ||
     s === 'presentation done' ||
@@ -89,31 +118,44 @@ export function getStatusSemanticType(status: string): SemanticType {
     s === 'audit verified' ||
     s === 'matched' ||
     s === '100% invariant' ||
-    s === 'live telecrm'
+    s === 'live telecrm' ||
+    s === 'active' ||
+    s === 'sent' ||
+    s === 'delivered'
   ) {
     return 'positive';
   }
 
-  // Negative / Attention / Disqualified
+  // Warning / Needs Follow-up / Pending Payment / Partial
+  if (
+    s === 'fee pending' ||
+    s === 'fee pend.' ||
+    s === 'call not picked' ||
+    s === 'no pick' ||
+    s === 'partial sync' ||
+    s === 'partial' ||
+    s === 'audit warning' ||
+    s === 'suspended' ||
+    s === 'unknown'
+  ) {
+    return 'warning';
+  }
+
+  // Negative / Error / Disqualified
   if (
     s === 'lost' ||
     s === 'not interested' ||
     s === 'not int.' ||
-    s === 'call not picked' ||
-    s === 'no pick' ||
-    s === 'fee pending' ||
-    s === 'fee pend.' ||
     s === 'failed' ||
     s === 'sync failed' ||
-    s === 'partial sync' ||
     s === 'discrepancy' ||
-    s === 'audit warning' ||
-    s === 'audit failed'
+    s === 'audit failed' ||
+    s === 'rejected'
   ) {
     return 'negative';
   }
 
-  // Neutral / Progressing / In-progress
+  // Info / Active pipeline / In-progress
   if (
     s === 'presentation scheduled' ||
     s === 'scheduled' ||
@@ -125,7 +167,8 @@ export function getStatusSemanticType(status: string): SemanticType {
     s === 'prospect' ||
     s === 'syncing' ||
     s === 'live' ||
-    s === 'primary matrix'
+    s === 'primary matrix' ||
+    s === 'pending'
   ) {
     return 'neutral';
   }
@@ -134,22 +177,24 @@ export function getStatusSemanticType(status: string): SemanticType {
 }
 
 /**
- * Get semantic color hex value for given status or semantic type
+ * Get semantic or chart color hex value for a given status or semantic type.
  */
 export function getStatusColor(statusOrType: string): string {
   if (statusOrType in TOKENS.colors.semantic) {
     return TOKENS.colors.semantic[statusOrType as SemanticType].color;
   }
+  const exact = STATUS_CHART_COLORS[statusOrType];
+  if (exact) return exact;
   const type = getStatusSemanticType(statusOrType);
   return TOKENS.colors.semantic[type].color;
 }
 
 /**
- * Standardized Pill styles conforming strictly to:
- * - 4px radius
- * - 1px border in semantic color at 30% opacity
+ * Standardized Pill styles conforming to:
+ * - 5px radius
+ * - 1px border in semantic color at ~28-30% opacity
  * - text in full semantic color
- * - background in semantic color at 8% opacity
+ * - background in semantic color at ~10% opacity
  */
 export function getPillStyle(typeOrStatus: SemanticType | string): React.CSSProperties {
   const type: SemanticType =
@@ -166,7 +211,7 @@ export function getPillStyle(typeOrStatus: SemanticType | string): React.CSSProp
 }
 
 /**
- * Common class string for the standardized 4px-radius pill badge.
+ * Common class string for the standardized pill badge.
  */
 export const PILL_BASE_CLASSES =
-  'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[4px] text-[11px] font-medium border tracking-[0.02em] leading-tight select-none';
+  'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[5px] text-[10.5px] font-medium border tracking-[0.02em] leading-tight select-none whitespace-nowrap';

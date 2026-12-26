@@ -8,8 +8,8 @@ import { OrganicCohortTrendChart } from './OrganicCohortTrendChart';
 import { OrganicReconciliationPanel } from './OrganicReconciliationPanel';
 import { OrganicLeadDrilldownModal } from './OrganicLeadDrilldownModal';
 import { OrganicLeadDetailDrawer } from './OrganicLeadDetailDrawer';
-import { Leaf, ShieldCheck, Sparkles, RefreshCw, Zap, Calendar, AlertCircle } from 'lucide-react';
-import { TOKENS, getPillStyle, PILL_BASE_CLASSES } from '../tokens';
+import { Leaf, Zap, Calendar } from 'lucide-react';
+import { getPillStyle, PILL_BASE_CLASSES } from '../tokens';
 import { ExportButton } from './ExportButton';
 
 interface OrganicLeadsPageProps {
@@ -34,11 +34,9 @@ function getTodayIST(): string {
 export const OrganicLeadsPage: React.FC<OrganicLeadsPageProps> = ({ readOnly = false }) => {
   const qc = useQueryClient();
 
-  // Date state: will initialize dynamically from earliest organic lead date
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>(getTodayIST());
 
-  // Drilldown Modal state
   const [isDrilldownOpen, setIsDrilldownOpen] = useState(false);
   const [drilldownTitle, setDrilldownTitle] = useState('');
   const [drilldownSubtitle, setDrilldownSubtitle] = useState('');
@@ -50,24 +48,21 @@ export const OrganicLeadsPage: React.FC<OrganicLeadsPageProps> = ({ readOnly = f
   const [drilldownSearch, setDrilldownSearch] = useState('');
   const [drilldownPage, setDrilldownPage] = useState(1);
 
-  // Single Lead Detail state
   const [selectedLeadId, setSelectedLeadId] = useState<number | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
 
-  // Queries
-  const { data: summary, refetch: refetchSummary, isLoading: isSummaryLoading } = useQuery({
+  const { data: summary } = useQuery({
     queryKey: ['organic-summary', startDate, endDate],
     queryFn: () => api.getOrganicSummary(startDate || undefined, endDate || undefined),
   });
 
-  // Dynamically set start date when earliest organic date is retrieved
   useEffect(() => {
     if (summary && !startDate && summary.date_range?.start_date) {
       setStartDate(summary.date_range.start_date);
     }
   }, [summary, startDate]);
 
-  const { data: cohortMatrix, isLoading: isCohortLoading } = useQuery({
+  const { data: cohortMatrix } = useQuery({
     queryKey: ['organic-cohorts', startDate, endDate],
     queryFn: () => api.getOrganicCohorts(startDate || undefined, endDate || undefined),
   });
@@ -88,7 +83,6 @@ export const OrganicLeadsPage: React.FC<OrganicLeadsPageProps> = ({ readOnly = f
     refetchInterval: 15000,
   });
 
-  // Drilldown Leads Query
   const { data: drilldownLeads, isLoading: isDrilldownLoading } = useQuery({
     queryKey: ['organic-drilldown-leads', drilldownParams, drilldownSearch, drilldownPage],
     queryFn: () =>
@@ -101,14 +95,12 @@ export const OrganicLeadsPage: React.FC<OrganicLeadsPageProps> = ({ readOnly = f
     enabled: isDrilldownOpen,
   });
 
-  // Single Lead Detail Query
   const { data: leadDetail, isLoading: isDetailLoading } = useQuery({
     queryKey: ['organic-lead-detail', selectedLeadId],
     queryFn: () => (selectedLeadId ? api.getOrganicLeadDetail(selectedLeadId) : Promise.reject('No ID')),
     enabled: isDetailOpen && selectedLeadId !== null,
   });
 
-  // Manual Organic Sync Mutation
   const syncMutation = useMutation({
     mutationFn: () => api.triggerOrganicSync(false),
     onSuccess: () => {
@@ -123,15 +115,6 @@ export const OrganicLeadsPage: React.FC<OrganicLeadsPageProps> = ({ readOnly = f
     },
   });
 
-  const handleRefreshAll = () => {
-    qc.invalidateQueries({ queryKey: ['organic-summary'] });
-    qc.invalidateQueries({ queryKey: ['organic-cohorts'] });
-    qc.invalidateQueries({ queryKey: ['organic-status-distribution'] });
-    qc.invalidateQueries({ queryKey: ['organic-reconciliation'] });
-    qc.invalidateQueries({ queryKey: ['organic-sync-status'] });
-  };
-
-  // Preset Date Handlers
   const handleDatePreset = (preset: 'all' | '30d' | '14d' | '7d') => {
     const today = new Date();
     const fmt = (d: Date) => d.toISOString().slice(0, 10);
@@ -157,7 +140,6 @@ export const OrganicLeadsPage: React.FC<OrganicLeadsPageProps> = ({ readOnly = f
     }
   };
 
-  // Matrix Cell Drilldown (disabled for read-only Assignee role)
   const handleCohortCellClick = (params: { cohortDate?: string; currentStatus?: string }) => {
     if (readOnly) return;
     const { cohortDate, currentStatus: status } = params;
@@ -207,119 +189,128 @@ export const OrganicLeadsPage: React.FC<OrganicLeadsPageProps> = ({ readOnly = f
   const isSyncing = syncMutation.isPending || syncStatus?.status === 'SYNCING';
 
   return (
-    <div className="space-y-6">
-      {/* Top Banner & Context */}
-      <div className="rounded-[8px] p-4 bg-[#12151D] border border-[#242938] flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5 flex-wrap">
+    <div className="space-y-5">
+      {/* Header Banner */}
+      <div className="tc-card relative overflow-hidden p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+        <div
+          className="absolute inset-0 pointer-events-none"
+          aria-hidden="true"
+          style={{
+            background:
+              'radial-gradient(ellipse 50% 100% at 5% 0%, rgba(52, 211, 153, 0.08), transparent 65%)',
+          }}
+        />
+        <div className="relative z-10">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className={PILL_BASE_CLASSES} style={getPillStyle('positive')}>
-              <Leaf className="h-3.5 w-3.5" />
+              <Leaf className="h-3 w-3" />
               LIVE TELECRM
             </span>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded-[4px] bg-[#1A1E29] border border-[#242938] text-[#3DD68C]">
+            <span className="text-[11px] font-mono px-2 py-0.5 rounded-[5px] bg-[var(--bg-inset)] border border-[var(--border-default)] text-[var(--success)]">
               Organic Lead = YES
             </span>
-            <span className="text-[11px] text-[#8A8F9C] font-mono">
-              Data As Of: <strong className="text-[#E8EAED]">{summary?.data_as_of || 'Live'}</strong>
+            <span className="text-[11px] text-[var(--text-muted)] font-mono">
+              Data As Of:{' '}
+              <strong className="text-[var(--text-primary)]">{summary?.data_as_of || 'Live'}</strong>
             </span>
           </div>
 
-          <h2 className="text-lg font-bold text-[#E8EAED] uppercase tracking-tight mt-1.5 flex items-center gap-2">
-            ORGANIC LEADS INTELLIGENCE
+          <h2 className="text-[18px] font-semibold text-[var(--text-primary)] tracking-[-0.02em] mt-2">
+            Organic Leads Intelligence
           </h2>
-          <p className="text-xs text-[#8A8F9C] mt-0.5">
-            Independent TeleCRM organic intelligence module. Completely isolated from campaign filters.
+          <p className="text-[12.5px] text-[var(--text-muted)] mt-0.5">
+            Independent TeleCRM organic intelligence module. Completely isolated from campaign
+            filters.
           </p>
         </div>
 
-        {/* Date Filter & Preset Controls */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center bg-[#1A1E29] border border-[#242938] rounded-[6px] p-0.5 text-xs">
-            <button
-              onClick={() => handleDatePreset('all')}
-              className="px-2 py-1 rounded-[4px] text-[#8A8F9C] hover:text-[#E8EAED] hover:bg-[#202533] transition text-[11px] font-mono"
-            >
-              Earliest–Today
-            </button>
-            <button
-              onClick={() => handleDatePreset('30d')}
-              className="px-2 py-1 rounded-[4px] text-[#8A8F9C] hover:text-[#E8EAED] hover:bg-[#202533] transition text-[11px] font-mono"
-            >
-              30D
-            </button>
-            <button
-              onClick={() => handleDatePreset('14d')}
-              className="px-2 py-1 rounded-[4px] text-[#8A8F9C] hover:text-[#E8EAED] hover:bg-[#202533] transition text-[11px] font-mono"
-            >
-              14D
-            </button>
-            <button
-              onClick={() => handleDatePreset('7d')}
-              className="px-2 py-1 rounded-[4px] text-[#8A8F9C] hover:text-[#E8EAED] hover:bg-[#202533] transition text-[11px] font-mono"
-            >
-              7D
-            </button>
+        {/* Date Filter & Controls */}
+        <div className="relative z-10 flex flex-wrap items-center gap-2">
+          <div className="flex items-center bg-[var(--bg-inset)] border border-[var(--border-default)] rounded-[8px] p-0.5 text-[11px]">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: '30d', label: '30D' },
+                { id: '14d', label: '14D' },
+                { id: '7d', label: '7D' },
+              ] as const
+            ).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => handleDatePreset(p.id)}
+                className="px-2.5 py-1 rounded-[6px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition font-medium cursor-pointer"
+              >
+                {p.label}
+              </button>
+            ))}
           </div>
 
-          <div className="flex items-center gap-1.5 bg-[#1A1E29] border border-[#242938] rounded-[6px] px-2.5 py-1 text-xs text-[#8A8F9C] font-mono">
-            <Calendar className="h-3 w-3 text-[#3DD68C]" />
+          <div className="flex items-center gap-1.5 bg-[var(--bg-inset)] border border-[var(--border-default)] rounded-[8px] px-2.5 py-1.5 text-[11.5px] text-[var(--text-muted)] font-mono">
+            <Calendar className="h-3.5 w-3.5 text-[var(--success)] shrink-0" />
             <input
               type="date"
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
-              className="bg-transparent text-[#E8EAED] focus:outline-none text-[11px]"
+              aria-label="Organic start date"
+              className="bg-transparent text-[var(--text-primary)] focus:outline-none text-[11.5px]"
             />
             <span>→</span>
             <input
               type="date"
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
-              className="bg-transparent text-[#E8EAED] focus:outline-none text-[11px]"
+              aria-label="Organic end date"
+              className="bg-transparent text-[var(--text-primary)] focus:outline-none text-[11.5px]"
             />
           </div>
 
-          {/* Export Organic Button */}
           <ExportButton
             reportType="organic"
             startDate={startDate || undefined}
             endDate={endDate || undefined}
-            label="Export Organic ▾"
+            label="Export Organic"
             buttonSize="sm"
           />
 
-          {/* Sync Organic Button (Hidden for read-only Assignee) */}
           {!readOnly && (
             <button
+              type="button"
               onClick={() => syncMutation.mutate()}
               disabled={isSyncing}
-              className="flex items-center gap-1.5 px-3 py-1 rounded-[6px] bg-[#3DD68C] hover:bg-[#32b575] disabled:opacity-50 text-[#0B0E14] text-[11px] font-semibold transition cursor-pointer font-sans"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] text-[#070B14] text-[11.5px] font-semibold transition cursor-pointer disabled:opacity-55 hover:brightness-105"
+              style={{
+                background: 'linear-gradient(180deg, #42DF9F 0%, #2EC48A 100%)',
+                boxShadow:
+                  '0 1px 0 rgba(255,255,255,0.25) inset, 0 4px 14px -4px rgba(52,211,153,0.45)',
+              }}
               title="Trigger live TeleCRM Organic Leads synchronization"
             >
-              <Zap className={`h-3 w-3 ${isSyncing ? 'animate-spin' : ''}`} />
-              {isSyncing ? 'Syncing...' : 'Sync Organic'}
+              <Zap className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              {isSyncing ? 'Syncing…' : 'Sync Organic'}
             </button>
           )}
         </div>
       </div>
 
-      {/* KPI Cards Section */}
+      {/* KPI Cards */}
       <OrganicKpiCards summary={summary} onStatusClick={handleStatusCardClick} />
 
-      {/* Reconciliation Panel Section */}
+      {/* Reconciliation Panel */}
       <OrganicReconciliationPanel
         reconciliation={reconciliation}
         onRefresh={refetchRecon}
         isLoading={isReconLoading}
       />
 
-      {/* Visualizations: Donut & Bar Charts */}
+      {/* Visualizations */}
       <OrganicStatusVisuals
         data={statusDist}
         onStatusClick={handleStatusCardClick}
         isLoading={isStatusDistLoading}
       />
 
-      {/* Creation Over Time Cohort Trend Chart */}
+      {/* Trend Chart */}
       {cohortMatrix && cohortMatrix.created_over_time && (
         <OrganicCohortTrendChart
           trend={cohortMatrix.created_over_time}
@@ -327,7 +318,7 @@ export const OrganicLeadsPage: React.FC<OrganicLeadsPageProps> = ({ readOnly = f
         />
       )}
 
-      {/* Primary Created-On Cohort Status Matrix Table */}
+      {/* Primary Cohort Status Matrix */}
       <OrganicCohortMatrixTable
         matrix={cohortMatrix}
         onCellClick={handleCohortCellClick}
@@ -335,7 +326,7 @@ export const OrganicLeadsPage: React.FC<OrganicLeadsPageProps> = ({ readOnly = f
         endDate={endDate}
       />
 
-      {/* Drilldown Leads Modal */}
+      {/* Drilldown Modal */}
       <OrganicLeadDrilldownModal
         isOpen={isDrilldownOpen}
         title={drilldownTitle}
@@ -351,7 +342,7 @@ export const OrganicLeadsPage: React.FC<OrganicLeadsPageProps> = ({ readOnly = f
         drilldownParams={drilldownParams}
       />
 
-      {/* Single Lead Detail Drawer */}
+      {/* Lead Detail Drawer */}
       <OrganicLeadDetailDrawer
         isOpen={isDetailOpen}
         lead={leadDetail}

@@ -1,8 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from './services/api';
 import { Navbar } from './components/Navbar';
-import { DataFlowScene } from './components/DataFlowScene';
 import { KpiCards } from './components/KpiCards';
 import { CreatedOnCohortTable } from './components/CreatedOnCohortTable';
 import { StatusTrendChart } from './components/StatusTrendChart';
@@ -26,8 +25,8 @@ import { RegisterPage } from './components/auth/RegisterPage';
 import { PendingApprovalPage } from './components/auth/PendingApprovalPage';
 import { ForcePasswordChangePage } from './components/auth/ForcePasswordChangePage';
 import { UserAccessManagementPage } from './components/admin/UserAccessManagementPage';
-import { ShieldCheck, Info, Sparkles, Calendar, Layers, Leaf, AlertTriangle, RefreshCw, Loader2 } from 'lucide-react';
-import { TOKENS, getPillStyle, PILL_BASE_CLASSES } from './tokens';
+import { ShieldCheck, Sparkles, AlertTriangle, RefreshCw, Loader2, Activity, Server, CheckCircle2 } from 'lucide-react';
+import { getPillStyle, PILL_BASE_CLASSES } from './tokens';
 
 
 
@@ -342,7 +341,6 @@ function DashboardContent() {
 
   const {
     data: summary,
-    isLoading: isSummaryLoading,
     isFetching: isSummaryFetching,
     isError: isSummaryError,
     error: summaryError,
@@ -542,7 +540,7 @@ function DashboardContent() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0B0E14] text-[#E8EAED] flex flex-col font-sans antialiased selection:bg-[#5B8DEF]/30 selection:text-white">
+    <div className="min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)] flex flex-col font-sans antialiased">
       {/* Top Navbar */}
       <Navbar
         campaignName={currentCampaignName}
@@ -573,20 +571,24 @@ function DashboardContent() {
         onChangePassword={() => setIsChangePasswordOpen(true)}
       />
 
-      {/* Ambient background container (Only for Campaign views) */}
+      {/* Ambient hero container (Only for Campaign views) */}
       {activeNavTab !== 'assignees' && activeNavTab !== 'organic' && activeNavTab !== 'user-management' && (
-        <div className="relative overflow-hidden border-b border-[#242938] bg-[#0B0E14]">
-          <DataFlowScene className="opacity-25" />
-          <div className="max-w-7xl mx-auto px-6 pt-5 pb-6 relative z-10 space-y-4">
-            {/* Banner notification */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2 rounded bg-[#12151D] border border-[#242938] text-[11px] text-[#8A8F9C]">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-3.5 w-3.5 text-[#5B8DEF] shrink-0" />
-                <span>
-                  <strong className="text-[#E8EAED] font-medium">Campaign Active:</strong> Dynamic date matrix currently tracking from{' '}
-                  <span className="text-[#E8EAED] font-medium font-mono tabular-nums">{startDate}</span> to{' '}
-                  <span className="text-[#E8EAED] font-medium font-mono tabular-nums">{endDate}</span>.
-                  New dates automatically generate at midnight IST.
+        <div className="relative overflow-hidden border-b border-[var(--border-subtle)] bg-[var(--bg-page)] tc-ambient-hero">
+          <div className="absolute inset-0 tc-grid-bg opacity-30 pointer-events-none" aria-hidden="true" />
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-5 pb-6 relative z-10 space-y-4">
+            {/* Compact Status Context Strip */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 px-4 py-2.5 rounded-[10px] bg-[var(--bg-card)]/90 border border-[var(--border-default)] text-[12px] text-[var(--text-secondary)]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="h-6 w-6 rounded-[6px] bg-[var(--accent-subtle)] border border-[var(--accent-border)] flex items-center justify-center shrink-0">
+                  <Sparkles className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                </div>
+                <span className="leading-snug">
+                  <strong className="text-[var(--text-primary)] font-medium">Campaign Active:</strong>{' '}
+                  Dynamic date matrix tracking{' '}
+                  <span className="text-[var(--text-primary)] font-medium font-mono tabular-nums">{startDate}</span>
+                  {' '}to{' '}
+                  <span className="text-[var(--text-primary)] font-medium font-mono tabular-nums">{endDate}</span>.{' '}
+                  <span className="text-[var(--text-muted)]">New dates generate automatically at midnight IST.</span>
                 </span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -594,7 +596,7 @@ function DashboardContent() {
                   className={`${PILL_BASE_CLASSES} font-mono`}
                   style={getPillStyle('positive')}
                 >
-                  <ShieldCheck className="h-3 w-3 inline mr-1" />
+                  <ShieldCheck className="h-3 w-3" />
                   Idempotent Sync Engine
                 </span>
                 <ExportButton
@@ -602,7 +604,7 @@ function DashboardContent() {
                   campaignId={selectedCampaignId}
                   startDate={startDate}
                   endDate={endDate}
-                  label="Download Report ▾"
+                  label="Download Report"
                   buttonSize="sm"
                 />
               </div>
@@ -616,15 +618,15 @@ function DashboardContent() {
 
       {/* Main Dashboard Body */}
       {activeNavTab === 'user-management' && isSuperAdmin ? (
-        <main className="flex-1 p-6 space-y-6 max-w-7xl mx-auto w-full">
+        <main className="flex-1 px-4 sm:px-6 py-6 space-y-6 max-w-[1440px] mx-auto w-full tc-fade-in">
           <UserAccessManagementPage />
         </main>
       ) : activeNavTab === 'organic' ? (
-        <main className="flex-1 p-6 space-y-6 max-w-7xl mx-auto w-full">
+        <main className="flex-1 px-4 sm:px-6 py-6 space-y-6 max-w-[1440px] mx-auto w-full tc-fade-in">
           <OrganicLeadsPage readOnly={!canManageCrm} />
         </main>
       ) : activeNavTab === 'assignees' ? (
-        <main className="flex-1 p-6 space-y-6 max-w-7xl mx-auto w-full">
+        <main className="flex-1 px-4 sm:px-6 py-6 space-y-6 max-w-[1440px] mx-auto w-full tc-fade-in">
           <AssigneePerformancePage
             campaignId={selectedCampaignId}
             startDate={startDate}
@@ -639,26 +641,32 @@ function DashboardContent() {
         </main>
       ) : (
 
-        <main className="flex-1 p-6 space-y-6 max-w-7xl mx-auto w-full">
+        <main className="flex-1 px-4 sm:px-6 py-6 space-y-6 max-w-[1440px] mx-auto w-full tc-fade-in">
           {/* Loading indicator when switching campaigns */}
           {isSummaryFetching && (
-            <div className="flex items-center gap-2.5 px-4 py-2 bg-[#5B8DEF]/10 border border-[#5B8DEF]/30 rounded-[6px] text-xs text-[#5B8DEF] font-mono">
-              <div className="h-3.5 w-3.5 rounded-full border-2 border-[#5B8DEF] border-t-transparent animate-spin shrink-0" />
-              <span>Updating analytics for <strong className="text-[#E8EAED]">{currentCampaignName}</strong>...</span>
+            <div className="flex items-center gap-2.5 px-4 py-2.5 bg-[var(--accent-subtle)] border border-[var(--accent-border)] rounded-[10px] text-[12px] text-[#8BB3FA]">
+              <div className="h-3.5 w-3.5 rounded-full border-2 border-[var(--accent-primary)] border-t-transparent animate-spin shrink-0" />
+              <span>
+                Updating analytics for <strong className="text-[var(--text-primary)]">{currentCampaignName}</strong>…
+              </span>
             </div>
           )}
 
           {/* Backend API Unavailable banner */}
           {isApiUnavailable && !isSummaryFetching && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-[6px] bg-[#1A1315] border border-[#F0655B]/40 text-xs">
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="h-4 w-4 text-[#F0655B] shrink-0 mt-0.5" />
+            <div
+              role="alert"
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-[12px] bg-[var(--danger-bg)] border border-[var(--danger-border)] text-[12.5px]"
+            >
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="h-4 w-4 text-[var(--danger)] shrink-0 mt-0.5" />
                 <div className="space-y-0.5">
-                  <p className="font-semibold text-[#E8EAED]">Backend API Unavailable</p>
-                  <p className="text-[#8A8F9C] font-mono text-[11px]">{apiErrorMessage}</p>
+                  <p className="font-semibold text-[var(--text-primary)]">Backend API Unavailable</p>
+                  <p className="text-[var(--text-secondary)] font-mono text-[11.5px]">{apiErrorMessage}</p>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => {
                   refetchCampaigns();
                   refetchSummary();
@@ -666,9 +674,9 @@ function DashboardContent() {
                   refetchRecon();
                   refetchSync();
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#242938] hover:bg-[#2F364A] text-[#E8EAED] text-[11px] font-medium transition shrink-0 cursor-pointer"
+                className="tc-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium shrink-0 cursor-pointer"
               >
-                <RefreshCw className="h-3 w-3" />
+                <RefreshCw className="h-3.5 w-3.5" />
                 Retry API
               </button>
             </div>
@@ -676,9 +684,11 @@ function DashboardContent() {
 
           {/* Empty state when campaign has 0 leads */}
           {!isApiUnavailable && selectedCampaign && selectedCampaign.lead_count === 0 && !isSummaryFetching && (
-            <div className="p-8 text-center bg-[#12151D] border border-[#242938] rounded-[6px] text-[#8A8F9C] text-xs font-mono space-y-2">
-              <p className="text-sm font-semibold text-[#E8EAED]">No synchronized leads found for this campaign.</p>
-              <p>Click &quot;Sync Now&quot; in the top bar to synchronize leads from TeleCRM for this campaign.</p>
+            <div className="tc-card p-10 text-center text-[var(--text-muted)] text-[12.5px] space-y-2">
+              <p className="text-[14px] font-semibold text-[var(--text-primary)]">
+                No synchronized leads found for this campaign.
+              </p>
+              <p>Click &ldquo;Sync TeleCRM&rdquo; in the top bar to synchronize leads from TeleCRM for this campaign.</p>
             </div>
           )}
 
@@ -692,96 +702,198 @@ function DashboardContent() {
             />
           )}
 
-          {/* Sync Monitor: Independent Organic Sync & Reconciliation Status */}
+          {/* Sync Monitor: Operational Health & Diagnostic Telemetry */}
           {activeNavTab === 'sync' && (
-            <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#12151D] border border-[#242938] rounded-[6px] p-4">
-                <div>
-                  <h3 className="text-sm font-semibold text-[#E8EAED] uppercase tracking-wider">
-                    Synchronization Runs & Diagnostic Telemetry
-                  </h3>
-                  <p className="text-xs text-[#8A8F9C] mt-0.5">
-                    Live TeleCRM sync execution history, record counts, execution latency, and error logs.
-                  </p>
+            <div className="space-y-5">
+              <div className="tc-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5">
+                  <div className="h-10 w-10 rounded-[10px] bg-[var(--accent-subtle)] border border-[var(--accent-border)] flex items-center justify-center text-[var(--accent-primary)] shrink-0">
+                    <Activity className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-[15px] font-semibold text-[var(--text-primary)] tracking-[-0.015em]">
+                      Synchronization Runs &amp; Diagnostic Telemetry
+                    </h3>
+                    <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
+                      Live TeleCRM sync execution history, record counts, execution latency, and error logs.
+                    </p>
+                  </div>
                 </div>
                 {canManageCrm && (
                   <ExportButton
                     reportType="sync-monitor"
-                    label="Export Sync Audit ▾"
+                    label="Export Sync Audit"
                     buttonSize="sm"
                   />
                 )}
               </div>
+
               <OrganicReconciliationPanel
                 reconciliation={organicReconciliation}
                 onRefresh={refetchOrganicRecon}
                 isLoading={isOrganicReconLoading}
               />
+
               {syncStatus && (
-                <div className="rounded-[8px] border border-[#242938] bg-[#12151D] p-4 space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div>
-                      <h4 className="text-xs font-semibold text-[#E8EAED] uppercase tracking-wider">
-                        Campaign Sync Telemetry ({syncStatus.status})
-                      </h4>
-                      <p className="text-[11px] text-[#8A8F9C] mt-0.5">
-                        {syncStatus.sync_status_detail || 'No sync run recorded yet.'}
+                <div className="tc-card overflow-hidden">
+                  <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div
+                        className="h-8 w-8 rounded-[8px] border flex items-center justify-center shrink-0"
+                        style={getPillStyle(
+                          syncStatus.status === 'FAILED'
+                            ? 'negative'
+                            : syncStatus.status === 'SYNCING'
+                            ? 'neutral'
+                            : syncStatus.status === 'PARTIAL SYNC' || syncStatus.status === 'PARTIAL'
+                            ? 'warning'
+                            : 'positive',
+                        )}
+                      >
+                        {syncStatus.status === 'SYNCING' ? (
+                          <RefreshCw className="h-4 w-4 animate-spin" />
+                        ) : syncStatus.status === 'FAILED' ? (
+                          <AlertTriangle className="h-4 w-4" />
+                        ) : (
+                          <Server className="h-4 w-4" />
+                        )}
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                            Campaign Sync Telemetry
+                          </h4>
+                          <span className={PILL_BASE_CLASSES} style={getPillStyle(syncStatus.status)}>
+                            {syncStatus.status}
+                          </span>
+                        </div>
+                        <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
+                          {syncStatus.sync_status_detail || 'No sync run recorded yet.'}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 text-[11.5px] font-mono text-[var(--text-muted)] shrink-0">
+                      <span>
+                        Trigger:{' '}
+                        <strong className="text-[var(--text-primary)]">
+                          {syncStatus.trigger_source || 'MANUAL'}
+                        </strong>
+                      </span>
+                      {syncStatus.last_sync_duration_seconds !== undefined &&
+                        syncStatus.last_sync_duration_seconds !== null && (
+                          <span>
+                            Duration:{' '}
+                            <strong className="text-[var(--text-primary)]">
+                              {syncStatus.last_sync_duration_seconds}s
+                            </strong>
+                          </span>
+                        )}
+                    </div>
+                  </div>
+
+                  <div className="p-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                    {[
+                      {
+                        label: 'Workspace Fetched',
+                        value: syncStatus.workspace_fetched ?? syncStatus.leads_fetched,
+                        color: 'var(--text-primary)',
+                      },
+                      {
+                        label: 'Campaign Matched',
+                        value: syncStatus.campaign_matched ?? 0,
+                        color: 'var(--accent-primary)',
+                      },
+                      {
+                        label: 'Campaign Ins / Upd',
+                        value: `${syncStatus.leads_inserted} / ${syncStatus.leads_updated}`,
+                        color: 'var(--success)',
+                      },
+                      {
+                        label: 'Organic Detected',
+                        value: syncStatus.organic_detected ?? 0,
+                        color: 'var(--accent-primary)',
+                      },
+                      {
+                        label: 'Organic Persisted',
+                        value: (syncStatus.organic_inserted ?? 0) + (syncStatus.organic_updated ?? 0),
+                        color: 'var(--success)',
+                      },
+                      {
+                        label: 'Quarantined Conflicts',
+                        value: syncStatus.organic_conflicts ?? 0,
+                        color: (syncStatus.organic_conflicts ?? 0) > 0 ? 'var(--warning)' : 'var(--success)',
+                      },
+                      {
+                        label: 'Organic Skipped',
+                        value: syncStatus.organic_skipped ?? 0,
+                        color: 'var(--text-secondary)',
+                      },
+                      {
+                        label: 'Failed (Camp / Org)',
+                        value: `${syncStatus.records_failed ?? 0} / ${syncStatus.organic_failed ?? 0}`,
+                        color:
+                          (syncStatus.records_failed ?? 0) + (syncStatus.organic_failed ?? 0) > 0
+                            ? 'var(--danger)'
+                            : 'var(--text-primary)',
+                      },
+                      {
+                        label: 'Missing Leads',
+                        value: syncStatus.missing_leads,
+                        color: syncStatus.missing_leads > 0 ? 'var(--danger)' : 'var(--text-primary)',
+                      },
+                      {
+                        label: 'Duplicate Leads',
+                        value: syncStatus.duplicate_leads,
+                        color: 'var(--text-primary)',
+                      },
+                    ].map((tile) => (
+                      <div
+                        key={tile.label}
+                        className="p-3.5 rounded-[10px] bg-[var(--bg-secondary)]/55 border border-[var(--border-default)]"
+                      >
+                        <span className="text-[11px] font-medium text-[var(--text-muted)] block">
+                          {tile.label}
+                        </span>
+                        <span
+                          className="text-[20px] font-semibold font-mono tabular-nums mt-1.5 block leading-none"
+                          style={{ color: tile.color }}
+                        >
+                          {tile.value}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {syncStatus.error_message && (
+                    <div className="mx-5 mb-5 p-3.5 rounded-[8px] bg-[var(--danger-bg)] border border-[var(--danger-border)] text-[12px] text-[var(--danger)] font-mono flex items-start gap-2">
+                      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                      <span className="break-words">{syncStatus.error_message}</span>
+                    </div>
+                  )}
+
+                  {syncStatus.warning_details && syncStatus.warning_details.length > 0 && (
+                    <div className="mx-5 mb-5 p-3.5 rounded-[8px] bg-[var(--warning-bg)] border border-[var(--warning-border)] text-[11.5px] space-y-1.5">
+                      <p className="font-semibold text-[var(--warning)] flex items-center gap-1.5">
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                        Sync Warnings ({syncStatus.warning_details.length})
                       </p>
+                      <div className="max-h-40 overflow-y-auto space-y-1 font-mono text-[11px] text-[var(--text-secondary)]">
+                        {syncStatus.warning_details.map((w, i) => (
+                          <div key={i} className="flex gap-2">
+                            {w.lead_id && <span className="text-[var(--warning)] shrink-0">{w.lead_id}</span>}
+                            <span className="break-words">{w.detail || w.type}</span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                    <span className="text-[11px] font-mono text-[#8A8F9C]">
-                      Trigger: <strong className="text-[#E8EAED]">{syncStatus.trigger_source || 'MANUAL'}</strong>
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 text-xs">
-                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
-                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Workspace Fetched</span>
-                      <span className="text-base font-bold font-mono text-[#E8EAED]">{syncStatus.workspace_fetched ?? syncStatus.leads_fetched}</span>
+                  )}
+
+                  {!syncStatus.error_message && (!syncStatus.warning_details || syncStatus.warning_details.length === 0) && (
+                    <div className="px-5 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-inset)] flex items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-[var(--success)]" />
+                      <span>No active sync errors or warnings reported.</span>
                     </div>
-                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
-                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Campaign Matched</span>
-                      <span className="text-base font-bold font-mono text-[#5B8DEF]">{syncStatus.campaign_matched ?? 0}</span>
-                    </div>
-                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
-                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Campaign Ins / Upd</span>
-                      <span className="text-base font-bold font-mono text-[#3DD68C]">{syncStatus.leads_inserted} / {syncStatus.leads_updated}</span>
-                    </div>
-                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
-                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Organic Detected</span>
-                      <span className="text-base font-bold font-mono text-[#5B8DEF]">{syncStatus.organic_detected ?? 0}</span>
-                    </div>
-                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
-                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Organic Persisted</span>
-                      <span className="text-base font-bold font-mono text-[#3DD68C]">
-                        {(syncStatus.organic_inserted ?? 0) + (syncStatus.organic_updated ?? 0)}
-                      </span>
-                    </div>
-                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
-                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Quarantined Conflicts</span>
-                      <span className={`text-base font-bold font-mono ${(syncStatus.organic_conflicts ?? 0) > 0 ? 'text-[#F0B429]' : 'text-[#3DD68C]'}`}>
-                        {syncStatus.organic_conflicts ?? 0}
-                      </span>
-                    </div>
-                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
-                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Organic Skipped</span>
-                      <span className="text-base font-bold font-mono text-[#8A8F9C]">{syncStatus.organic_skipped ?? 0}</span>
-                    </div>
-                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
-                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Failed (Camp / Org)</span>
-                      <span className={`text-base font-bold font-mono ${(syncStatus.records_failed ?? 0) + (syncStatus.organic_failed ?? 0) > 0 ? 'text-[#F0655B]' : 'text-[#E8EAED]'}`}>
-                        {syncStatus.records_failed ?? 0} / {syncStatus.organic_failed ?? 0}
-                      </span>
-                    </div>
-                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
-                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Missing</span>
-                      <span className={`text-base font-bold font-mono ${syncStatus.missing_leads > 0 ? 'text-[#F0655B]' : 'text-[#E8EAED]'}`}>
-                        {syncStatus.missing_leads}
-                      </span>
-                    </div>
-                    <div className="p-2.5 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938]">
-                      <span className="text-[10px] text-[#8A8F9C] uppercase font-mono block">Duplicates</span>
-                      <span className="text-base font-bold font-mono text-[#E8EAED]">{syncStatus.duplicate_leads}</span>
-                    </div>
-                  </div>
+                  )}
                 </div>
               )}
             </div>
@@ -859,12 +971,12 @@ function DashboardContent() {
       )}
 
       {/* Footer */}
-      <footer className="border-t border-[#242938] bg-[#0B0E14] px-6 py-4 text-center text-[11px] text-[#565B68]">
-        TeleCRM Dynamic Campaign Intelligence • Target Isolation:{' '}
-        <span className="text-[#8A8F9C] font-mono font-medium">
+      <footer className="border-t border-[var(--border-subtle)] bg-[var(--bg-nav)]/70 px-6 py-4 text-center text-[11.5px] text-[var(--text-muted)]">
+        TeleCRM Dynamic Campaign Intelligence · Target Isolation:{' '}
+        <span className="text-[var(--text-secondary)] font-mono font-medium">
           {currentCampaignName}
         </span>{' '}
-        • Timezone: Asia/Kolkata (IST)
+        · Timezone: Asia/Kolkata (IST)
       </footer>
 
       {/* Drill-down Leads Modal */}
@@ -941,9 +1053,9 @@ function AuthGate() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-[#0B0E14] text-[#8A8F9C] flex flex-col items-center justify-center gap-3">
-        <Loader2 className="h-6 w-6 text-[#5B8DEF] animate-spin" />
-        <p className="text-xs font-mono">Verifying session...</p>
+      <div className="min-h-screen bg-[var(--bg-page)] text-[var(--text-secondary)] flex flex-col items-center justify-center gap-3 tc-ambient-hero">
+        <Loader2 className="h-6 w-6 text-[var(--accent-primary)] animate-spin" />
+        <p className="text-[12px] font-mono">Verifying session…</p>
       </div>
     );
   }

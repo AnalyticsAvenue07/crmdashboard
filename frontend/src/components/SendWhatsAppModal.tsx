@@ -18,7 +18,6 @@ function generateIdempotencyKey(): string {
   return `wa_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-/** Replace {{placeholder}} tokens for preview. */
 function resolvePreview(text: string, lead?: LeadDetail): string {
   if (!lead || !text) return text;
   return text
@@ -30,23 +29,28 @@ function resolvePreview(text: string, lead?: LeadDetail): string {
     .replace(/\{\{(\w+)\}\}/g, '[UNKNOWN:$1]');
 }
 
-/** Normalize phone to E.164 — mirrors backend logic for client-side display only. */
 function normalizePhoneDisplay(raw: string): { phone: string | null; warning: string | null } {
   if (!raw || !raw.trim()) return { phone: null, warning: 'No phone number on record.' };
   const cleaned = raw.replace(/[\s\-(). ]+/g, '').trim();
   if (/^\+\d{7,15}$/.test(cleaned)) return { phone: cleaned, warning: null };
   if (/^00\d{7,13}$/.test(cleaned)) return { phone: '+' + cleaned.slice(2), warning: null };
-  if (/^[6-9]\d{9}$/.test(cleaned)) return {
-    phone: '+91' + cleaned,
-    warning: `Inferred country code +91 (India). If incorrect, edit the number below.`,
-  };
+  if (/^[6-9]\d{9}$/.test(cleaned))
+    return {
+      phone: '+91' + cleaned,
+      warning: 'Inferred country code +91 (India). If incorrect, edit the number below.',
+    };
   return {
     phone: null,
     warning: `"${raw}" is ambiguous. Please enter the full international number (e.g. +919876543210).`,
   };
 }
 
-export const SendWhatsAppModal: React.FC<SendWhatsAppModalProps> = ({ isOpen, lead, onClose, onSent }) => {
+export const SendWhatsAppModal: React.FC<SendWhatsAppModalProps> = ({
+  isOpen,
+  lead,
+  onClose,
+  onSent,
+}) => {
   const [templates, setTemplates] = useState<CommunicationTemplate[]>([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [body, setBody] = useState('');
@@ -56,10 +60,8 @@ export const SendWhatsAppModal: React.FC<SendWhatsAppModalProps> = ({ isOpen, le
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [idempotencyKey, setIdempotencyKey] = useState(generateIdempotencyKey);
-
   const [formLeadId, setFormLeadId] = useState<number | undefined>(undefined);
 
-  // Reset form when lead changes
   useEffect(() => {
     if (lead && lead.id !== formLeadId) {
       setFormLeadId(lead.id);
@@ -73,17 +75,28 @@ export const SendWhatsAppModal: React.FC<SendWhatsAppModalProps> = ({ isOpen, le
     }
   }, [lead, formLeadId]);
 
-  // Load templates once
   useEffect(() => {
     if (!isOpen) return;
-    api.getCommunicationTemplates()
-      .then(data => setTemplates(data.whatsapp_templates))
-      .catch(() => {/* non-critical */});
+    api
+      .getCommunicationTemplates()
+      .then((data) => setTemplates(data.whatsapp_templates))
+      .catch(() => {
+        // non-critical
+      });
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSending) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, isSending, onClose]);
 
   const handleTemplateChange = (templateId: string) => {
     setSelectedTemplateId(templateId);
-    const tpl = templates.find(t => t.id === templateId);
+    const tpl = templates.find((t) => t.id === templateId);
     if (tpl) setBody(tpl.body);
   };
 
@@ -94,9 +107,18 @@ export const SendWhatsAppModal: React.FC<SendWhatsAppModalProps> = ({ isOpen, le
     setError(null);
     setSuccess(null);
 
-    if (!rawPhone) { setError('Phone number is required.'); return; }
-    if (!body.trim()) { setError('Message body is required.'); return; }
-    if (!lead) { setError('No lead selected.'); return; }
+    if (!rawPhone) {
+      setError('Phone number is required.');
+      return;
+    }
+    if (!body.trim()) {
+      setError('Message body is required.');
+      return;
+    }
+    if (!lead) {
+      setError('No lead selected.');
+      return;
+    }
 
     setIsSending(true);
     try {
@@ -114,8 +136,8 @@ export const SendWhatsAppModal: React.FC<SendWhatsAppModalProps> = ({ isOpen, le
         setIdempotencyKey(generateIdempotencyKey());
       } else if (resp.status === 'unknown') {
         setError(
-          `Status uncertain: the bridge timed out. Message may or may not have been delivered. ` +
-          `Do NOT resend. Check communication history for status updates.`
+          'Status uncertain: the bridge timed out. Message may or may not have been delivered. ' +
+            'Do NOT resend. Check communication history for status updates.',
         );
         notifyToast('error', 'WhatsApp Status Uncertain', 'Bridge timeout — do not retry.');
         onSent?.(resp.log_id);
@@ -131,10 +153,11 @@ export const SendWhatsAppModal: React.FC<SendWhatsAppModalProps> = ({ isOpen, le
         const jsonPart = msg.replace(/^API Error \d+:\s*/, '');
         const parsed = JSON.parse(jsonPart);
         detail = parsed.detail || msg;
-      } catch { /* use raw message */ }
+      } catch {
+        // use raw message
+      }
       setError(detail);
       notifyToast('error', 'WhatsApp Failed', detail);
-      // Refresh communication history so the FAILED log entry (and its Retry action) appears immediately
       if (lead) onSent?.(-1);
     } finally {
       setIsSending(false);
@@ -151,156 +174,181 @@ export const SendWhatsAppModal: React.FC<SendWhatsAppModalProps> = ({ isOpen, le
   const resolvedBody = resolvePreview(body, lead);
 
   return (
-    <div className="fixed inset-0 z-[60] bg-[#0B0E14]/90 backdrop-blur-sm flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-[60] bg-[#04070E]/82 backdrop-blur-sm flex items-center justify-center p-4 tc-fade-in"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleClose();
+      }}
+    >
       <div
-        className="w-full max-w-2xl bg-[#12151D] border border-[#242938] rounded-[8px] shadow-2xl flex flex-col max-h-[90vh]"
+        className="w-full max-w-2xl bg-[var(--bg-card)] border border-[var(--border-strong)] rounded-[14px] flex flex-col max-h-[90vh] overflow-hidden tc-scale-in"
+        style={{ boxShadow: 'var(--shadow-modal)' }}
         role="dialog"
         aria-modal="true"
         aria-label="Send WhatsApp Message"
       >
         {/* Header */}
-        <div className="p-4 border-b border-[#242938] flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <MessageCircle className="h-4 w-4 text-[#3DD68C]" />
-            <div>
-              <h2 className="text-[14px] font-semibold text-[#E8EAED] tracking-tight">Send WhatsApp</h2>
-              <p className="text-[11px] text-[#3DD68C] font-mono mt-0.5">
+        <div className="px-5 py-4 border-b border-[var(--border-subtle)] bg-[var(--bg-nav)] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-9 w-9 rounded-[9px] bg-[var(--success-bg)] border border-[var(--success-border)] flex items-center justify-center text-[var(--success)] shrink-0">
+              <MessageCircle className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-[15px] font-semibold text-[var(--text-primary)] tracking-[-0.015em]">
+                Send WhatsApp
+              </h2>
+              <p className="text-[11.5px] text-[var(--success)] font-mono truncate">
                 To: {lead?.name || 'Unknown Lead'}
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={handleClose}
             disabled={isSending}
-            className="p-1 rounded-[4px] bg-[#1A1E29] hover:bg-[#202533] text-[#8A8F9C] hover:text-[#E8EAED] border border-[#242938] transition cursor-pointer disabled:opacity-40"
+            aria-label="Close WhatsApp dialog"
+            className="tc-btn-secondary p-1.5 cursor-pointer disabled:opacity-40"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Scrollable body */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-
-          {/* Phone number */}
-          <div className="space-y-1">
-            <label className="text-[11px] font-medium text-[#8A8F9C] uppercase tracking-[0.04em]">
-              Recipient Phone
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          <div className="space-y-1.5">
+            <label className="text-[11.5px] font-medium text-[var(--text-secondary)]">
+              Recipient phone
             </label>
             <input
               type="tel"
               value={phoneOverride || lead?.phone || ''}
-              onChange={e => {
+              onChange={(e) => {
                 setPhoneOverride(e.target.value);
                 setError(null);
               }}
               placeholder={lead?.phone || 'No phone on record — enter international format'}
-              className="w-full bg-[#1A1E29] border border-[#242938] rounded-[6px] px-3 py-2 text-[13px] text-[#E8EAED] placeholder-[#565B68] focus:outline-none focus:border-[#3DD68C] transition font-mono"
+              className="tc-input w-full px-3.5 py-2.5 text-[13px] font-mono focus:!border-[var(--success)] focus:!shadow-[0_0_0_3px_rgba(52,211,153,0.16)]"
             />
             {phoneWarning && (
-              <p className="text-[11px] text-[#5B8DEF] flex items-start gap-1">
-                <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" /> {phoneWarning}
+              <p className="text-[11.5px] text-[var(--warning)] flex items-start gap-1.5">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" /> {phoneWarning}
               </p>
             )}
             {normalizedPhone && !phoneWarning && (
-              <p className="text-[11px] text-[#3DD68C] font-mono">
-                ✓ Normalized: {normalizedPhone}
+              <p className="text-[11.5px] text-[var(--success)] font-mono">
+                Normalized: {normalizedPhone}
               </p>
             )}
             {!lead?.phone && !phoneOverride && (
-              <p className="text-[11px] text-[#F0655B] flex items-center gap-1">
-                <AlertCircle className="h-3 w-3" /> No phone number on record for this lead.
+              <p className="text-[11.5px] text-[var(--danger)] flex items-center gap-1.5">
+                <AlertCircle className="h-3.5 w-3.5" /> No phone number on record for this lead.
               </p>
             )}
           </div>
 
-          {/* Template selector */}
           {templates.length > 0 && (
-            <div className="space-y-1">
-              <label className="text-[11px] font-medium text-[#8A8F9C] uppercase tracking-[0.04em]">
+            <div className="space-y-1.5">
+              <label className="text-[11.5px] font-medium text-[var(--text-secondary)]">
                 Template
               </label>
               <div className="relative">
                 <select
                   value={selectedTemplateId}
-                  onChange={e => handleTemplateChange(e.target.value)}
-                  className="w-full bg-[#1A1E29] border border-[#242938] rounded-[6px] px-3 py-2 pr-8 text-[13px] text-[#E8EAED] appearance-none focus:outline-none focus:border-[#3DD68C] transition cursor-pointer"
+                  onChange={(e) => handleTemplateChange(e.target.value)}
+                  className="tc-input w-full px-3.5 py-2.5 pr-9 text-[13px] appearance-none cursor-pointer focus:!border-[var(--success)] focus:!shadow-[0_0_0_3px_rgba(52,211,153,0.16)]"
                 >
                   <option value="">— Select template —</option>
-                  {templates.map(t => (
-                    <option key={t.id} value={t.id}>{t.name}</option>
+                  {templates.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
                   ))}
                 </select>
-                <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#565B68] pointer-events-none" />
+                <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-muted)] pointer-events-none" />
               </div>
             </div>
           )}
 
-          {/* Message body */}
-          <div className="space-y-1">
-            <label className="text-[11px] font-medium text-[#8A8F9C] uppercase tracking-[0.04em]">
-              Message <span className="text-[#F0655B]">*</span>
+          <div className="space-y-1.5">
+            <label className="text-[11.5px] font-medium text-[var(--text-secondary)]">
+              Message <span className="text-[var(--danger)]">*</span>
             </label>
             <textarea
               value={body}
-              onChange={e => { setBody(e.target.value); setError(null); }}
+              onChange={(e) => {
+                setBody(e.target.value);
+                setError(null);
+              }}
               placeholder="Write your WhatsApp message here…"
               rows={7}
               maxLength={4096}
-              className="w-full bg-[#1A1E29] border border-[#242938] rounded-[6px] px-3 py-2 text-[13px] text-[#E8EAED] placeholder-[#565B68] focus:outline-none focus:border-[#3DD68C] transition resize-y font-mono leading-relaxed"
+              className="tc-input w-full px-3.5 py-2.5 text-[12.5px] resize-y font-mono leading-relaxed focus:!border-[var(--success)] focus:!shadow-[0_0_0_3px_rgba(52,211,153,0.16)]"
             />
-            <div className="flex items-center justify-between">
-              <p className="text-[10px] text-[#565B68]">{PLACEHOLDER_HINT}</p>
-              <span className="text-[10px] text-[#565B68] font-mono">{body.length}/4096</span>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] text-[var(--text-muted)]">{PLACEHOLDER_HINT}</p>
+              <span className="text-[11px] text-[var(--text-muted)] font-mono tabular-nums shrink-0">
+                {body.length}/4096
+              </span>
             </div>
           </div>
 
-          {/* Preview */}
           <div>
             <button
-              onClick={() => setShowPreview(p => !p)}
-              className="text-[11px] text-[#3DD68C] hover:underline cursor-pointer"
+              type="button"
+              onClick={() => setShowPreview((p) => !p)}
+              className="text-[12px] text-[var(--success)] hover:underline cursor-pointer"
             >
-              {showPreview ? 'Hide Preview ▲' : 'Show Preview ▼'}
+              {showPreview ? 'Hide preview ▲' : 'Show preview ▼'}
             </button>
 
             {showPreview && (
-              <div className="mt-2 p-3 rounded-[6px] bg-[#0B0E14] border border-[#242938]">
-                <p className="text-[10px] text-[#8A8F9C] uppercase tracking-[0.04em] mb-2">Preview</p>
-                <pre className="text-[11px] text-[#8A8F9C] whitespace-pre-wrap font-mono leading-relaxed">
+              <div className="mt-2 p-3.5 rounded-[10px] bg-[var(--bg-inset)] border border-[var(--border-default)] tc-fade-in">
+                <p className="text-[10.5px] text-[var(--text-muted)] uppercase tracking-[0.05em] font-semibold mb-2">
+                  Resolved Preview
+                </p>
+                <pre className="text-[12px] text-[var(--text-secondary)] whitespace-pre-wrap font-mono leading-relaxed">
                   {resolvedBody || '—'}
                 </pre>
               </div>
             )}
           </div>
 
-          {/* Error / Success */}
           {error && (
-            <div className="flex items-start gap-2 p-3 rounded-[6px] bg-[#F0655B]/10 border border-[#F0655B]/30">
-              <AlertCircle className="h-4 w-4 text-[#F0655B] shrink-0 mt-0.5" />
-              <p className="text-[12px] text-[#F0655B] leading-snug">{error}</p>
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 p-3 rounded-[8px] bg-[var(--danger-bg)] border border-[var(--danger-border)]"
+            >
+              <AlertCircle className="h-4 w-4 text-[var(--danger)] shrink-0 mt-0.5" />
+              <p className="text-[12px] text-[var(--danger)] leading-snug">{error}</p>
             </div>
           )}
           {success && (
-            <div className="flex items-start gap-2 p-3 rounded-[6px] bg-[#3DD68C]/10 border border-[#3DD68C]/30">
-              <CheckCircle2 className="h-4 w-4 text-[#3DD68C] shrink-0 mt-0.5" />
-              <p className="text-[12px] text-[#3DD68C] leading-snug">{success}</p>
+            <div className="flex items-start gap-2.5 p-3 rounded-[8px] bg-[var(--success-bg)] border border-[var(--success-border)]">
+              <CheckCircle2 className="h-4 w-4 text-[var(--success)] shrink-0 mt-0.5" />
+              <p className="text-[12px] text-[var(--success)] leading-snug">{success}</p>
             </div>
           )}
         </div>
 
         {/* Footer */}
-        <div className="p-4 border-t border-[#242938] flex items-center justify-end gap-3">
+        <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-nav)] flex items-center justify-end gap-2.5">
           <button
+            type="button"
             onClick={handleClose}
             disabled={isSending}
-            className="px-4 py-2 text-[12px] font-medium text-[#8A8F9C] hover:text-[#E8EAED] bg-[#1A1E29] hover:bg-[#202533] border border-[#242938] rounded-[6px] transition cursor-pointer disabled:opacity-40"
+            className="tc-btn-secondary px-4 py-2 text-[12.5px] font-medium cursor-pointer disabled:opacity-40"
           >
             Cancel
           </button>
           <button
+            type="button"
             onClick={handleSend}
             disabled={isSending || !!success || !rawPhone}
-            className="flex items-center gap-2 px-4 py-2 text-[12px] font-semibold text-[#0B0E14] bg-[#3DD68C] hover:bg-[#34c47e] rounded-[6px] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="flex items-center gap-2 px-4 py-2 text-[12.5px] font-semibold text-[#070B14] rounded-[8px] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed hover:brightness-105"
+            style={{
+              background: 'linear-gradient(180deg, #42DF9F 0%, #2EC48A 100%)',
+              boxShadow: '0 1px 0 rgba(255,255,255,0.25) inset, 0 4px 14px -4px rgba(52,211,153,0.45)',
+            }}
           >
             {isSending ? (
               <>

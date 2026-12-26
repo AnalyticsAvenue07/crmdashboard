@@ -1,9 +1,16 @@
 import React from 'react';
 import {
-  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
 } from 'recharts';
-import { TrendingUp, Calendar, Leaf } from 'lucide-react';
+import { TrendingUp, Calendar } from 'lucide-react';
 import { OrganicCohortCreatedTrendPoint } from '../types/dashboard';
+import { SectionHeader } from './ui/Primitives';
 
 interface OrganicCohortTrendChartProps {
   trend?: OrganicCohortCreatedTrendPoint[];
@@ -18,17 +25,22 @@ export const OrganicCohortTrendChart: React.FC<OrganicCohortTrendChartProps> = (
 
   const totalCreated = trend.reduce((sum, item) => sum + item.count, 0);
 
-  const CustomTooltip = ({ active, payload, label }: any) => {
+  const CustomTooltip = ({ active, payload }: any) => {
     if (!active || !payload || !payload.length) return null;
     const point = payload[0].payload;
 
     return (
-      <div className="bg-[#1A1E29] border border-[#242938] rounded-[6px] shadow-2xl p-2.5 text-[11px] font-sans">
-        <div className="flex items-center gap-1.5 font-bold text-[#E8EAED] pb-1 border-b border-[#242938]">
-          <Calendar className="h-3 w-3 text-[#3DD68C]" />
-          <span>{point.date_label} ({point.date})</span>
+      <div
+        className="bg-[var(--bg-elevated)] border border-[var(--border-strong)] rounded-[9px] p-3 text-[11.5px]"
+        style={{ boxShadow: 'var(--shadow-modal)' }}
+      >
+        <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)] pb-1.5 border-b border-[var(--border-subtle)] font-mono">
+          <Calendar className="h-3.5 w-3.5 text-[var(--success)]" />
+          <span>
+            {point.date_label} ({point.date})
+          </span>
         </div>
-        <div className="mt-1.5 text-[#3DD68C] font-mono font-semibold">
+        <div className="mt-1.5 text-[var(--success)] font-mono font-semibold tabular-nums">
           {point.count} Organic Lead{point.count === 1 ? '' : 's'} Created
         </div>
       </div>
@@ -36,28 +48,23 @@ export const OrganicCohortTrendChart: React.FC<OrganicCohortTrendChartProps> = (
   };
 
   return (
-    <div className="rounded-[8px] bg-[#12151D] border border-[#242938] overflow-hidden">
-      {/* Header Bar */}
-      <div className="p-4 border-b border-[#242938] flex flex-wrap items-center justify-between gap-3 bg-[#12151D]">
-        <div className="flex items-center gap-2">
-          <TrendingUp className="h-3.5 w-3.5 text-[#3DD68C]" />
-          <h3 className="text-[13px] font-semibold text-[#E8EAED] uppercase tracking-[0.01em]">
-            ORGANIC LEADS CREATED OVER TIME
-          </h3>
-        </div>
-        <div className="flex items-center gap-3 text-[11px] text-[#8A8F9C] font-mono">
-          <span>Cohort Creation Trend</span>
-          <span>•</span>
-          <span>Total: <strong className="text-[#3DD68C]">{totalCreated}</strong></span>
-        </div>
-      </div>
+    <div className="tc-card overflow-hidden">
+      <SectionHeader
+        icon={<TrendingUp className="h-4 w-4 text-[var(--success)]" />}
+        title="Organic Leads Created Over Time"
+        description="Cohort creation volume across active IST dates."
+        actions={
+          <span className="text-[11.5px] text-[var(--text-muted)] font-mono">
+            Total: <strong className="text-[var(--success)]">{totalCreated}</strong>
+          </span>
+        }
+      />
 
-      {/* Area Chart Container */}
-      <div className="p-4 h-64">
+      <div className="p-5 h-64">
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart
             data={trend}
-            margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
+            margin={{ top: 8, right: 12, left: -18, bottom: 0 }}
             onClick={(e: any) => {
               if (e && e.activePayload && e.activePayload.length && onDateClick) {
                 onDateClick(e.activePayload[0].payload.date);
@@ -66,39 +73,45 @@ export const OrganicCohortTrendChart: React.FC<OrganicCohortTrendChartProps> = (
           >
             <defs>
               <linearGradient id="organicCreatedGradient" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#3DD68C" stopOpacity={0.4} />
-                <stop offset="95%" stopColor="#3DD68C" stopOpacity={0.0} />
+                <stop offset="5%" stopColor="#34D399" stopOpacity={0.35} />
+                <stop offset="95%" stopColor="#34D399" stopOpacity={0.02} />
               </linearGradient>
             </defs>
-            <CartesianGrid strokeDasharray="3 3" stroke="#242938" vertical={false} />
+            <CartesianGrid
+              strokeDasharray="3 4"
+              stroke="rgba(148,163,184,0.08)"
+              vertical={false}
+            />
             <XAxis
               dataKey="date_label"
-              stroke="#8A8F9C"
-              tick={{ fontSize: 10, fill: '#8A8F9C' }}
+              stroke="#718099"
+              tick={{ fontSize: 10.5, fill: '#9BA7BC', fontFamily: 'JetBrains Mono, monospace' }}
               tickLine={false}
+              axisLine={{ stroke: 'rgba(148,163,184,0.14)' }}
               interval="preserveStartEnd"
             />
             <YAxis
-              stroke="#8A8F9C"
-              tick={{ fontSize: 10, fill: '#8A8F9C' }}
+              stroke="#718099"
+              tick={{ fontSize: 10.5, fill: '#9BA7BC', fontFamily: 'JetBrains Mono, monospace' }}
               tickLine={false}
+              axisLine={false}
               allowDecimals={false}
             />
             <Tooltip content={<CustomTooltip />} />
             <Area
               type="monotone"
               dataKey="count"
-              stroke="#3DD68C"
+              stroke="#34D399"
               strokeWidth={2}
               fillOpacity={1}
               fill="url(#organicCreatedGradient)"
-              activeDot={{ r: 5, fill: '#3DD68C', stroke: '#12151D', strokeWidth: 2 }}
+              activeDot={{ r: 5, fill: '#34D399', stroke: '#0F1523', strokeWidth: 2 }}
             />
           </AreaChart>
         </ResponsiveContainer>
       </div>
 
-      <div className="px-4 py-2 border-t border-[#242938] bg-[#0B0E14] text-[10px] text-[#8A8F9C] font-mono flex items-center justify-between">
+      <div className="px-5 py-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[11px] text-[var(--text-muted)] font-mono flex items-center justify-between flex-wrap gap-2">
         <span>Authoritative Created On date in Asia/Kolkata (Active Dates Only)</span>
         <span>Zero-creation dates omitted</span>
       </div>

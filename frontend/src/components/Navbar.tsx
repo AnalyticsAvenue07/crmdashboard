@@ -1,9 +1,29 @@
 import React from 'react';
-import { RefreshCw, Zap, Database, CheckCircle2, AlertTriangle, XCircle, ShieldCheck, LogOut, KeyRound, Users } from 'lucide-react';
+import {
+  RefreshCw,
+  Zap,
+  Database,
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+  ShieldCheck,
+  LogOut,
+  KeyRound,
+  Users,
+  LayoutDashboard,
+  CalendarRange,
+  GitCommitHorizontal,
+  UserSearch,
+  Scale,
+  Activity,
+  Leaf,
+} from 'lucide-react';
 import { SyncStatus, OrganicSyncStatus, Campaign } from '../types/dashboard';
 import { UserProfile } from '../types/auth';
 import { getPillStyle, PILL_BASE_CLASSES } from '../tokens';
+import { formatSyncTimestamp, getInitials } from '../lib/utils';
 import { CampaignSelector } from './CampaignSelector';
+import { BrandMark } from './ui/BrandMark';
 
 interface NavbarProps {
   campaignName: string;
@@ -32,27 +52,6 @@ interface NavbarProps {
   pendingUsersCount?: number;
   onLogout?: () => void;
   onChangePassword?: () => void;
-}
-
-
-function formatSyncTime(dateStr?: string | null): string {
-  if (!dateStr) return 'Synced recently IST';
-  try {
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) {
-      return `Synced ${dateStr} IST`;
-    }
-    const day = d.getDate();
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const month = months[d.getMonth()];
-    let hours = d.getHours();
-    const minutes = d.getMinutes().toString().padStart(2, '0');
-    const ampm = hours >= 12 ? 'PM' : 'AM';
-    hours = hours % 12 || 12;
-    return `Synced ${day} ${month}, ${hours}:${minutes} ${ampm} IST`;
-  } catch {
-    return `Synced ${dateStr} IST`;
-  }
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -86,7 +85,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   const isOrganicTab = activeTab === 'organic';
   const isUserMgmtTab = activeTab === 'user-management';
 
-  // Campaign Sync status (never display COMPLETE for IDLE or unknown state)
   const isPartial = syncStatus?.status === 'PARTIAL SYNC' || syncStatus?.status === 'PARTIAL';
   const isFailed = syncStatus?.status === 'FAILED';
   const isComplete = syncStatus?.status === 'COMPLETE' || syncStatus?.status === 'SUCCESS';
@@ -100,10 +98,11 @@ export const Navbar: React.FC<NavbarProps> = ({
     ? 'COMPLETE'
     : 'IDLE';
 
-  // Organic Sync status (independent; never display COMPLETE for IDLE or unknown state)
   const isOrgFailed = organicSyncStatus?.status === 'FAILED';
-  const isOrgPartial = organicSyncStatus?.status === 'PARTIAL' || organicSyncStatus?.status === 'PARTIAL SYNC';
-  const isOrgComplete = organicSyncStatus?.status === 'COMPLETE' || organicSyncStatus?.status === 'SUCCESS';
+  const isOrgPartial =
+    organicSyncStatus?.status === 'PARTIAL' || organicSyncStatus?.status === 'PARTIAL SYNC';
+  const isOrgComplete =
+    organicSyncStatus?.status === 'COMPLETE' || organicSyncStatus?.status === 'SUCCESS';
   const organicSyncPill = isOrganicSyncing
     ? 'SYNCING'
     : isOrgFailed
@@ -117,21 +116,27 @@ export const Navbar: React.FC<NavbarProps> = ({
   const currentSyncPill = isOrganicTab ? organicSyncPill : campaignSyncPill;
   const currentIsSyncing = isOrganicTab ? isOrganicSyncing : isSyncing;
 
-  const navItems: { id: string; label: string; highlight?: boolean; badgeCount?: number; isAdmin?: boolean }[] = [
-    { id: 'overview', label: 'Overview' },
-    { id: 'cohorts', label: 'Created-On Cohorts' },
-    { id: 'assignees', label: 'Assignee Performance' },
-    { id: 'transitions', label: 'Status Changes' },
-    ...(canManageCrm ? [{ id: 'leads', label: 'Leads' }] : []),
-    { id: 'reconciliation', label: 'Reconciliation' },
-    { id: 'sync', label: 'Sync Monitor' },
-    { id: 'organic', label: 'Organic Leads', highlight: true },
+  const navItems: {
+    id: string;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    highlight?: boolean;
+    badgeCount?: number;
+  }[] = [
+    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { id: 'cohorts', label: 'Created-On Cohorts', icon: CalendarRange },
+    { id: 'assignees', label: 'Assignee Performance', icon: Users },
+    { id: 'transitions', label: 'Status Changes', icon: GitCommitHorizontal },
+    ...(canManageCrm ? [{ id: 'leads', label: 'Leads', icon: UserSearch }] : []),
+    { id: 'reconciliation', label: 'Reconciliation', icon: Scale },
+    { id: 'sync', label: 'Sync Monitor', icon: Activity },
+    { id: 'organic', label: 'Organic Leads', icon: Leaf, highlight: true },
     ...(isSuperAdmin
       ? [
           {
             id: 'user-management',
             label: 'User Access Management',
-            isAdmin: true,
+            icon: ShieldCheck,
             badgeCount: pendingUsersCount,
           },
         ]
@@ -148,237 +153,296 @@ export const Navbar: React.FC<NavbarProps> = ({
       : '';
   const roleBadgeClasses =
     user?.role === 'SUPER_ADMIN'
-      ? 'bg-[#A78BFA]/12 border-[#A78BFA]/40 text-[#C4B5FD]'
+      ? 'bg-[#A78BFA]/12 border-[#A78BFA]/35 text-[#C4B5FD]'
       : user?.role === 'ADMIN'
-      ? 'bg-[#5B8DEF]/10 border-[#5B8DEF]/35 text-[#5B8DEF]'
-      : 'bg-[#2DD4BF]/10 border-[#2DD4BF]/35 text-[#2DD4BF]';
+      ? 'bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[#8BB3FA]'
+      : 'bg-[#2DD4BF]/10 border-[#2DD4BF]/30 text-[#5EEAD4]';
+
+  const syncTimestampText = isOrganicTab
+    ? formatSyncTimestamp(organicSyncStatus?.last_successful_sync_at)
+    : formatSyncTimestamp(syncStatus?.last_successful_sync_at);
+
+  const isPresetActive = (preset: 'acceptance' | '7d' | '14d' | 'all') => {
+    if (preset === 'acceptance') return startDate === '2026-09-02' && endDate === '2026-09-06';
+    if (preset === 'all') return startDate === '2026-09-01' && endDate !== '2026-09-06';
+    return false;
+  };
 
   return (
-    <header className="border-b border-[#242938] bg-[#0B0E14]/90 backdrop-blur-md sticky top-0 z-40 px-6 pt-3 pb-0">
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-2.5">
-        {/* Left: Brand, Campaign/Scope and Mode */}
-        <div className="flex items-center gap-3">
-          <div className="h-8 w-8 rounded-[6px] bg-[#1A1E29] border border-[#242938] flex items-center justify-center font-bold text-xs text-[#5B8DEF] font-mono select-none">
-            {isOrganicTab ? 'OL' : 'TC'}
-          </div>
-          <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h1 className="text-[15px] font-semibold text-[#E8EAED] tracking-[0.01em] uppercase flex items-center gap-1.5">
-                <span>{isOrganicTab ? 'ORGANIC LEADS INTELLIGENCE' : 'TELECRM CAMPAIGN INTELLIGENCE'}</span>
-              </h1>
-              {isDemoMode && !isOrganicTab ? (
-                <span className={PILL_BASE_CLASSES} style={getPillStyle('negative')}>
-                  <Database className="h-3 w-3" />
-                  DEMO MODE
-                </span>
-              ) : (
-                <span className={PILL_BASE_CLASSES} style={getPillStyle('positive')}>
-                  <ShieldCheck className="h-3 w-3" />
-                  LIVE TELECRM
-                </span>
-              )}
-              {/* Grouped non-pill timestamp + timezone string */}
-              <span className="text-[11px] text-[#8A8F9C] font-mono">
-                {isOrganicTab
-                  ? formatSyncTime(organicSyncStatus?.last_successful_sync_at)
-                  : formatSyncTime(syncStatus?.last_successful_sync_at)}
-              </span>
-            </div>
-            {isOrganicTab ? (
-              <p className="text-[11px] text-[#8A8F9C] flex items-center gap-1.5 mt-0.5">
-                <span>Data Scope:</span>
-                <span className="text-[#E8EAED] font-mono font-medium px-1.5 py-0.5 rounded-[4px] bg-[#12151D] border border-[#242938]">
-                  Organic Lead = YES (Campaign Independent)
-                </span>
-              </p>
-            ) : campaigns && onSelectCampaign ? (
-              <div className="mt-1">
-                <CampaignSelector
-                  campaigns={campaigns}
-                  selectedCampaignId={selectedCampaignId || ''}
-                  onSelectCampaign={onSelectCampaign}
-                  isLoading={isCampaignsLoading}
-                />
+    <header className="sticky top-0 z-40 border-b border-[var(--border-default)] bg-[var(--bg-nav)]/95 backdrop-blur-md">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6">
+        {/* Tier 1: Brand, Scope Selector, Controls & User Menu */}
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 py-3">
+          {/* Left: Brand & Campaign Selector */}
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3 min-w-0">
+            <div className="flex items-center gap-2.5 shrink-0">
+              <BrandMark variant={isOrganicTab ? 'organic' : 'default'} size="md" />
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h1 className="text-[14px] font-semibold tracking-[-0.015em] text-[var(--text-primary)] whitespace-nowrap">
+                    {isOrganicTab ? 'Organic Leads' : 'TeleCRM'}
+                    <span className="text-[var(--text-muted)] font-normal ml-1.5 hidden sm:inline">
+                      Intelligence
+                    </span>
+                  </h1>
+                  {isDemoMode && !isOrganicTab ? (
+                    <span className={PILL_BASE_CLASSES} style={getPillStyle('negative')}>
+                      <Database className="h-3 w-3" />
+                      DEMO
+                    </span>
+                  ) : (
+                    <span className={PILL_BASE_CLASSES} style={getPillStyle('positive')}>
+                      <span className="h-1.5 w-1.5 rounded-full bg-[var(--success)] tc-live-dot" />
+                      LIVE TELECRM
+                    </span>
+                  )}
+                </div>
+                <p className="text-[10.5px] text-[var(--text-muted)] font-mono mt-0.5 truncate">
+                  {syncTimestampText}
+                </p>
               </div>
+            </div>
+
+            <div className="hidden sm:block h-7 w-px bg-[var(--border-subtle)] shrink-0" aria-hidden="true" />
+
+            {/* Campaign Selector or Organic Scope Chip */}
+            {isOrganicTab ? (
+              <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] bg-[var(--bg-card)] border border-[var(--border-default)] text-[11.5px] w-fit">
+                <Leaf className="h-3.5 w-3.5 text-[var(--success)] shrink-0" />
+                <span className="text-[var(--text-muted)]">Scope:</span>
+                <span className="text-[var(--text-primary)] font-mono font-medium">
+                  Organic Lead = YES
+                </span>
+              </div>
+            ) : campaigns && onSelectCampaign ? (
+              <CampaignSelector
+                campaigns={campaigns}
+                selectedCampaignId={selectedCampaignId || ''}
+                onSelectCampaign={onSelectCampaign}
+                isLoading={isCampaignsLoading}
+              />
             ) : (
-              <p className="text-[11px] text-[#8A8F9C] flex items-center gap-1.5 mt-0.5">
-                <span>Facebook Campaign:</span>
-                <span className="text-[#E8EAED] font-mono font-medium px-1.5 py-0.5 rounded-[4px] bg-[#12151D] border border-[#242938]">
+              <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] bg-[var(--bg-card)] border border-[var(--border-default)] text-[11.5px] min-w-0 max-w-[340px]">
+                <span className="text-[var(--text-muted)] shrink-0">Campaign:</span>
+                <span className="text-[var(--text-primary)] font-mono font-medium truncate">
                   {campaignName}
                 </span>
-              </p>
-            )}
-          </div>
-        </div>
-
-
-
-        {/* Right: Date Presets, Completeness Pill, and Actions */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Quick Date Presets */}
-          <div className="flex items-center bg-[#12151D] border border-[#242938] rounded-[6px] p-0.5 text-xs">
-            <button
-              onClick={() => onDatePreset('acceptance')}
-              className="px-2 py-1 rounded-[4px] text-[#8A8F9C] hover:text-[#E8EAED] hover:bg-[#1A1E29] transition font-medium text-[11px]"
-              title="View Sep 2 to Sep 6 Test Scenario"
-            >
-              Sep 2–6 Test
-            </button>
-            <button
-              onClick={() => onDatePreset('7d')}
-              className="px-2 py-1 rounded-[4px] text-[#8A8F9C] hover:text-[#E8EAED] hover:bg-[#1A1E29] transition text-[11px]"
-            >
-              7 Days
-            </button>
-            <button
-              onClick={() => onDatePreset('14d')}
-              className="px-2 py-1 rounded-[4px] text-[#8A8F9C] hover:text-[#E8EAED] hover:bg-[#1A1E29] transition text-[11px]"
-            >
-              14 Days
-            </button>
-            <button
-              onClick={() => onDatePreset('all')}
-              className="px-2 py-1 rounded-[4px] text-[#8A8F9C] hover:text-[#E8EAED] hover:bg-[#1A1E29] transition text-[11px]"
-              title="Sep 1 through Today"
-            >
-              Sep 1–Today
-            </button>
-          </div>
-
-          {/* Sync Status Badge (standardized 4px pill) */}
-          <div className="flex items-center gap-1.5">
-            <span className={PILL_BASE_CLASSES} style={getPillStyle(currentSyncPill)}>
-              {currentIsSyncing ? (
-                <RefreshCw className="h-3 w-3 animate-spin" />
-              ) : currentSyncPill === 'FAILED' ? (
-                <XCircle className="h-3 w-3" />
-              ) : currentSyncPill === 'PARTIAL' ? (
-                <AlertTriangle className="h-3 w-3" />
-              ) : currentSyncPill === 'IDLE' ? (
-                <ShieldCheck className="h-3 w-3" />
-              ) : (
-                <CheckCircle2 className="h-3 w-3" />
-              )}
-              {isOrganicTab ? `Organic: ${currentSyncPill}` : currentSyncPill}
-            </span>
-            {isOrganicTab ? (
-              organicSyncStatus && organicSyncStatus.unique_records > 0 && (
-                <span className="text-[11px] text-[#8A8F9C] font-mono hidden sm:inline">
-                  ({organicSyncStatus.unique_records} organic leads)
-                </span>
-              )
-            ) : (
-              syncStatus && syncStatus.leads_fetched > 0 && (
-                <span className="text-[11px] text-[#8A8F9C] font-mono hidden sm:inline">
-                  ({syncStatus.leads_fetched} leads)
-                </span>
-              )
+              </div>
             )}
           </div>
 
-          {/* Refresh Dashboard Button */}
-          <button
-            onClick={onRefresh}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#12151D] hover:bg-[#1A1E29] text-[#8A8F9C] hover:text-[#E8EAED] text-[11px] font-medium border border-[#242938] transition cursor-pointer"
-            title="Refresh dashboard data from database"
-          >
-            <RefreshCw className="h-3 w-3 text-[#8A8F9C]" />
-            Refresh
-          </button>
-
-          {/* Sync Button (Hidden for read-only Assignee) */}
-          {canManageCrm && !isUserMgmtTab && (
-            <button
-              onClick={isOrganicTab ? (onOrganicSyncNow || onSyncNow) : onSyncNow}
-              disabled={currentIsSyncing}
-              className="flex items-center gap-1.5 px-3 py-1 rounded-[6px] bg-[#5B8DEF] hover:bg-[#4C7FE5] disabled:opacity-50 text-[#0B0E14] text-[11px] font-semibold transition cursor-pointer"
-              title={isOrganicTab ? "Trigger live TeleCRM Organic Leads synchronization" : "Trigger live TeleCRM Campaign synchronization"}
+          {/* Right: Date Presets, Sync Status, Actions & Account */}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Segmented Date Presets */}
+            <div
+              className="flex items-center bg-[var(--bg-inset)] border border-[var(--border-default)] rounded-[8px] p-0.5 text-[11px]"
+              role="group"
+              aria-label="Date range presets"
             >
-              <Zap className={`h-3 w-3 ${currentIsSyncing ? 'animate-spin' : ''}`} />
-              {currentIsSyncing ? 'Syncing...' : isOrganicTab ? 'Sync Organic' : 'Sync TeleCRM'}
-            </button>
-          )}
+              {(
+                [
+                  { id: 'acceptance', label: 'Sep 2–6', title: 'View Sep 2 to Sep 6 Test Scenario' },
+                  { id: '7d', label: '7D', title: 'Last 7 Days' },
+                  { id: '14d', label: '14D', title: 'Last 14 Days' },
+                  { id: 'all', label: 'All', title: 'Sep 1 through Today' },
+                ] as const
+              ).map((p) => {
+                const active = isPresetActive(p.id);
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onDatePreset(p.id)}
+                    title={p.title}
+                    className={`px-2.5 py-1 rounded-[6px] font-medium transition cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
 
-          {/* Seed Demo Leads Fixture Button (Hidden in Live TeleCRM, Production, and for Assignee) */}
-          {canManageCrm && !isProduction && isDemoMode && (
+            {/* Sync Status Badge */}
+            <div className="flex items-center gap-1.5">
+              <span className={PILL_BASE_CLASSES} style={getPillStyle(currentSyncPill)}>
+                {currentIsSyncing ? (
+                  <RefreshCw className="h-3 w-3 animate-spin" />
+                ) : currentSyncPill === 'FAILED' ? (
+                  <XCircle className="h-3 w-3" />
+                ) : currentSyncPill === 'PARTIAL' ? (
+                  <AlertTriangle className="h-3 w-3" />
+                ) : currentSyncPill === 'IDLE' ? (
+                  <ShieldCheck className="h-3 w-3" />
+                ) : (
+                  <CheckCircle2 className="h-3 w-3" />
+                )}
+                {isOrganicTab ? `Organic: ${currentSyncPill}` : currentSyncPill}
+              </span>
+              {isOrganicTab
+                ? organicSyncStatus &&
+                  organicSyncStatus.unique_records > 0 && (
+                    <span className="text-[11px] text-[var(--text-muted)] font-mono hidden 2xl:inline tabular-nums">
+                      ({organicSyncStatus.unique_records})
+                    </span>
+                  )
+                : syncStatus &&
+                  syncStatus.leads_fetched > 0 && (
+                    <span className="text-[11px] text-[var(--text-muted)] font-mono hidden 2xl:inline tabular-nums">
+                      ({syncStatus.leads_fetched})
+                    </span>
+                  )}
+            </div>
+
+            {/* Refresh */}
             <button
-              onClick={onSeedDemo}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#12151D] hover:bg-[#1A1E29] text-[#8A8F9C] hover:text-[#E8EAED] text-[11px] font-medium border border-[#242938] transition cursor-pointer"
-              title="Seed development demo scenario (Sep 2–13)"
+              type="button"
+              onClick={onRefresh}
+              className="tc-btn-secondary flex items-center gap-1.5 px-2.5 py-1.5 text-[11.5px] font-medium cursor-pointer"
+              title="Refresh dashboard data from database"
             >
-              <Database className="h-3 w-3 text-[#5B8DEF]" />
-              Seed Demo
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Refresh</span>
             </button>
-          )}
 
-          {/* Authenticated User Account Menu */}
-          {user && (
-            <div className="flex items-center gap-1.5 pl-2 ml-1 border-l border-[#242938]">
-              <div className="hidden sm:flex flex-col items-end leading-tight pr-1">
-                <span className="text-[11px] font-medium text-[#E8EAED] max-w-[140px] truncate">
-                  {user.full_name}
-                </span>
-                {roleBadgeLabel && (
-                  <span className={`text-[9px] font-mono font-semibold px-1.5 py-0.2 rounded-[3px] border ${roleBadgeClasses}`}>
-                    {roleBadgeLabel}
-                  </span>
+            {/* Primary Sync CTA */}
+            {canManageCrm && !isUserMgmtTab && (
+              <button
+                type="button"
+                onClick={isOrganicTab ? onOrganicSyncNow || onSyncNow : onSyncNow}
+                disabled={currentIsSyncing}
+                className="tc-btn-primary flex items-center gap-1.5 px-3 py-1.5 text-[11.5px] font-semibold cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed whitespace-nowrap"
+                title={
+                  isOrganicTab
+                    ? 'Trigger live TeleCRM Organic Leads synchronization'
+                    : 'Trigger live TeleCRM Campaign synchronization'
+                }
+              >
+                <Zap className={`h-3.5 w-3.5 ${currentIsSyncing ? 'animate-spin' : ''}`} />
+                {currentIsSyncing
+                  ? 'Syncing…'
+                  : isOrganicTab
+                  ? 'Sync Organic'
+                  : 'Sync TeleCRM'}
+              </button>
+            )}
+
+            {/* Demo seed button (non-production demo mode only) */}
+            {canManageCrm && !isProduction && isDemoMode && (
+              <button
+                type="button"
+                onClick={onSeedDemo}
+                className="tc-btn-secondary flex items-center gap-1.5 px-2.5 py-1.5 text-[11.5px] font-medium cursor-pointer"
+                title="Seed development demo scenario (Sep 2–13)"
+              >
+                <Database className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                Seed Demo
+              </button>
+            )}
+
+            {/* User Identity & Session Actions */}
+            {user && (
+              <div className="flex items-center gap-1.5 pl-2.5 ml-0.5 border-l border-[var(--border-subtle)]">
+                <div className="flex items-center gap-2 pr-1">
+                  <div
+                    className="h-7 w-7 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-strong)] flex items-center justify-center text-[10px] font-semibold font-mono text-[var(--text-primary)] shrink-0"
+                    title={user.email}
+                  >
+                    {getInitials(user.full_name)}
+                  </div>
+                  <div className="hidden md:flex flex-col leading-tight">
+                    <span className="text-[11.5px] font-medium text-[var(--text-primary)] max-w-[130px] truncate">
+                      {user.full_name}
+                    </span>
+                    {roleBadgeLabel && (
+                      <span
+                        className={`text-[9px] font-mono font-semibold px-1.5 py-[1px] rounded-[4px] border w-fit mt-0.5 ${roleBadgeClasses}`}
+                      >
+                        {roleBadgeLabel}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {onChangePassword && (
+                  <button
+                    type="button"
+                    onClick={onChangePassword}
+                    className="tc-btn-secondary p-1.5 cursor-pointer"
+                    title="Change password"
+                    aria-label="Change password"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                {onLogout && (
+                  <button
+                    type="button"
+                    onClick={onLogout}
+                    className="tc-btn-secondary flex items-center gap-1.5 px-2.5 py-1.5 text-[11.5px] font-medium hover:!text-[var(--danger)] hover:!border-[var(--danger-border)] hover:!bg-[var(--danger-bg)] cursor-pointer"
+                    title="Sign out"
+                    aria-label="Sign out"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span className="hidden lg:inline">Sign Out</span>
+                  </button>
                 )}
               </div>
-              {onChangePassword && (
-                <button
-                  onClick={onChangePassword}
-                  className="p-1.5 rounded-[6px] bg-[#12151D] hover:bg-[#1A1E29] text-[#8A8F9C] hover:text-[#E8EAED] border border-[#242938] transition cursor-pointer"
-                  title="Change Password"
-                >
-                  <KeyRound className="h-3.5 w-3.5" />
-                </button>
-              )}
-              {onLogout && (
-                <button
-                  onClick={onLogout}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-[#12151D] hover:bg-[#1A1E29] text-[#8A8F9C] hover:text-[#F0655B] text-[11px] font-medium border border-[#242938] transition cursor-pointer"
-                  title="Sign Out"
-                >
-                  <LogOut className="h-3 w-3" />
-                  <span className="hidden md:inline">Sign Out</span>
-                </button>
-              )}
-            </div>
-          )}
+            )}
+          </div>
         </div>
-      </div>
 
-      {/* Navigation Tabs Row (Section 8) */}
-      <nav className="flex items-center gap-1 overflow-x-auto border-t border-[#242938]/60 pt-1 -mb-px">
-        {navItems.map((item) => {
-          const isActive = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => onTabChange && onTabChange(item.id)}
-              className={`px-3 py-2 text-xs font-semibold whitespace-nowrap transition-all border-b-2 flex items-center gap-1.5 cursor-pointer select-none ${
-                isActive
-                  ? 'border-[#5B8DEF] text-[#5B8DEF]'
-                  : 'border-transparent text-[#8A8F9C] hover:text-[#E8EAED] hover:border-[#565B68]'
-              }`}
-            >
-              {item.isAdmin && <Users className="h-3.5 w-3.5" />}
-              <span>{item.label}</span>
-              {item.highlight && (
-                <span className="text-[9px] px-1.5 py-0.2 rounded font-mono font-bold bg-[#5B8DEF]/20 text-[#5B8DEF] border border-[#5B8DEF]/30">
-                  NEW
-                </span>
-              )}
-              {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
-                <span className="text-[10px] px-1.5 py-0.2 rounded font-mono font-bold bg-[#5B8DEF]/20 text-[#5B8DEF] border border-[#5B8DEF]/40">
-                  {item.badgeCount}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </nav>
+        {/* Tier 2: Horizontal Navigation Tabs */}
+        <nav
+          aria-label="Primary navigation"
+          className="flex items-center gap-0.5 overflow-x-auto no-scrollbar border-t border-[var(--border-subtle)] -mb-px"
+        >
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            const isOrganicItem = item.id === 'organic';
+            const activeColorClass = isOrganicItem
+              ? 'border-[var(--success)] text-[var(--success)]'
+              : 'border-[var(--accent-primary)] text-[var(--text-primary)]';
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onTabChange && onTabChange(item.id)}
+                aria-current={isActive ? 'page' : undefined}
+                className={`relative px-3 py-2.5 text-[12.5px] font-medium whitespace-nowrap transition-colors border-b-2 flex items-center gap-1.5 cursor-pointer select-none ${
+                  isActive
+                    ? activeColorClass
+                    : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+                }`}
+              >
+                <Icon
+                  className={`h-3.5 w-3.5 shrink-0 transition-colors ${
+                    isActive
+                      ? isOrganicItem
+                        ? 'text-[var(--success)]'
+                        : 'text-[var(--accent-primary)]'
+                      : 'text-[var(--text-muted)]'
+                  }`}
+                />
+                <span>{item.label}</span>
+                {item.highlight && (
+                  <span className="text-[9px] px-1.5 py-0.5 rounded-[4px] font-mono font-semibold leading-none bg-[var(--success-bg)] text-[var(--success)] border border-[var(--success-border)]">
+                    NEW
+                  </span>
+                )}
+                {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full font-mono font-semibold leading-none bg-[var(--accent-subtle)] text-[#8BB3FA] border border-[var(--accent-border)] tabular-nums">
+                    {item.badgeCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
     </header>
   );
 };
-

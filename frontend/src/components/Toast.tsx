@@ -9,7 +9,6 @@ export const ToastContainer: React.FC = () => {
     const unsubscribe = subscribeToasts((newToast) => {
       setToasts((prev) => [...prev, newToast]);
 
-      // Auto-dismiss info and success after 4 seconds, error after 7 seconds
       const timeout = newToast.type === 'error' ? 7000 : 4000;
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== newToast.id));
@@ -26,38 +25,64 @@ export const ToastContainer: React.FC = () => {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none">
+    <div
+      aria-live="polite"
+      aria-atomic="false"
+      className="fixed bottom-5 right-5 z-[80] flex flex-col gap-2.5 max-w-sm w-[calc(100vw-2.5rem)] pointer-events-none"
+    >
       {toasts.map((toast) => {
         const isSuccess = toast.type === 'success';
         const isError = toast.type === 'error';
 
-        const borderColor = isSuccess ? 'border-[#3DD68C]/40' : isError ? 'border-[#F0655B]/40' : 'border-[#5B8DEF]/40';
-        const bgColor = isSuccess ? 'bg-[#12151D]' : isError ? 'bg-[#1A1315]' : 'bg-[#12151D]';
-        const iconColor = isSuccess ? 'text-[#3DD68C]' : isError ? 'text-[#F0655B]' : 'text-[#5B8DEF]';
+        const accentColor = isSuccess
+          ? 'var(--success)'
+          : isError
+          ? 'var(--danger)'
+          : 'var(--accent-primary)';
+        const borderColor = isSuccess
+          ? 'var(--success-border)'
+          : isError
+          ? 'var(--danger-border)'
+          : 'var(--accent-border)';
 
         return (
           <div
             key={toast.id}
-            className={`pointer-events-auto flex items-start gap-3 p-3.5 rounded-[8px] border ${borderColor} ${bgColor} shadow-xl backdrop-blur-md transition-all duration-200 animate-in slide-in-from-bottom-2`}
+            role={isError ? 'alert' : 'status'}
+            className="pointer-events-auto relative overflow-hidden flex items-start gap-3 p-3.5 rounded-[11px] bg-[var(--bg-elevated)] border tc-slide-up"
+            style={{ borderColor, boxShadow: 'var(--shadow-modal)' }}
           >
-            <div className="shrink-0 mt-0.5">
+            <div
+              className="absolute left-0 top-0 bottom-0 w-[3px]"
+              style={{ backgroundColor: accentColor }}
+              aria-hidden="true"
+            />
+            <div className="shrink-0 mt-0.5 pl-1">
               {isSuccess ? (
-                <CheckCircle2 className={`w-4 h-4 ${iconColor}`} />
+                <CheckCircle2 className="w-4 h-4" style={{ color: accentColor }} />
               ) : isError ? (
-                <AlertCircle className={`w-4 h-4 ${iconColor}`} />
+                <AlertCircle className="w-4 h-4" style={{ color: accentColor }} />
               ) : (
-                <Info className={`w-4 h-4 ${iconColor}`} />
+                <Info className="w-4 h-4" style={{ color: accentColor }} />
               )}
             </div>
 
-            <div className="flex-1 text-xs">
-              <h4 className="font-semibold text-[#E8EAED] tracking-tight">{toast.title}</h4>
-              {toast.message && <p className="text-[#8A8F9C] text-[11px] mt-0.5 leading-snug">{toast.message}</p>}
+            <div className="flex-1 min-w-0">
+              <h4 className="text-[12.5px] font-semibold text-[var(--text-primary)] tracking-[-0.01em]">
+                {toast.title}
+              </h4>
+              {toast.message && (
+                <p className="text-[11.5px] text-[var(--text-secondary)] mt-0.5 leading-snug break-words">
+                  {toast.message}
+                </p>
+              )}
             </div>
 
             <button
+              type="button"
               onClick={() => removeToast(toast.id)}
-              className="text-[#8A8F9C] hover:text-[#E8EAED] p-1 rounded transition shrink-0 cursor-pointer"
+              aria-label="Dismiss notification"
+              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/5 p-1 rounded-[5px] transition shrink-0 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
