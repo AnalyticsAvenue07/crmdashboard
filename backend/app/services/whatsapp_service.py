@@ -59,6 +59,10 @@ def normalize_phone(raw: str) -> Tuple[Optional[str], Optional[str]]:
         logger.info("WHATSAPP_PHONE_INFERRED | raw=%s | normalized=%s", raw, normalized)
         return normalized, None
 
+    # 12-digit Indian mobile with 91 country code but missing +
+    if re.match(r"^91[6-9]\d{9}$", cleaned):
+        return "+" + cleaned, None
+
     # Cannot determine country code
     return None, (
         f"Phone number '{raw}' could not be resolved to an international format. "

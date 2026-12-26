@@ -149,6 +149,26 @@ def _ikey() -> str:
 # ─────────────────────────────────────────────────────────────────────────────
 
 class TestPhoneNormalization:
+    @pytest.mark.parametrize(
+        "raw,expected",
+        [
+            ("7200133262", "+917200133262"),
+            ("917200133262", "+917200133262"),
+            ("+917200133262", "+917200133262"),
+            ("00917200133262", "+917200133262"),
+            ("91 72001-33262", "+917200133262"),
+            ("6543219876", "+916543219876"),
+            ("8123456789", "+918123456789"),
+            ("916543219876", "+916543219876"),
+            ("918123456789", "+918123456789"),
+            ("919876543210", "+919876543210"),
+        ],
+    )
+    def test_valid_indian_formats(self, raw, expected):
+        phone, err = normalize_phone(raw)
+        assert err is None
+        assert phone == expected
+
     def test_e164_passthrough(self):
         phone, err = normalize_phone("+919876543210")
         assert err is None
@@ -163,6 +183,71 @@ class TestPhoneNormalization:
         phone, err = normalize_phone("00919876543210")
         assert err is None
         assert phone == "+919876543210"
+
+    @pytest.mark.parametrize(
+        "raw,expected",
+        [
+            ("+12025550123", "+12025550123"),
+            ("+447911123456", "+447911123456"),
+            ("00447911123456", "+447911123456"),
+            ("0012025550123", "+12025550123"),
+        ],
+    )
+    def test_international_formats_preserved(self, raw, expected):
+        phone, err = normalize_phone(raw)
+        assert err is None
+        assert phone == expected
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "5200133262",
+            "0200133262",
+            "1234567890",
+            "4987654321",
+        ],
+    )
+    def test_invalid_ten_digit_numbers_rejected(self, raw):
+        phone, err = normalize_phone(raw)
+        assert phone is None
+        assert err is not None
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "927200133262",   # non-91 country code without +
+            "447911123456",   # UK without +
+            "12025550123",    # US without +
+            "8613800138000",  # China without +
+            "915200133262",   # 91 + invalid Indian mobile starting digit (5)
+            "910200133262",   # 91 + invalid Indian mobile starting digit (0)
+            "911234567890",   # 91 + invalid Indian mobile starting digit (1)
+            "914987654321",   # 91 + invalid Indian mobile starting digit (4)
+        ],
+    )
+    def test_invalid_country_codes_and_twelve_digit_numbers_rejected(self, raw):
+        phone, err = normalize_phone(raw)
+        assert phone is None
+        assert err is not None
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "12345",
+            "720013326",          # 9 digits
+            "91720013326",        # 11 digits starting with 91
+            "72001332620",        # 11 digits
+            "9172001332620",      # 13 digits starting with 91
+            "+123456",            # 6 digits after + (too short)
+            "+9172001332620000",  # 16 digits after + (too long)
+            "00123456",           # 6 digits after 00 (too short)
+            "009172001332620000", # 16 digits after 00 (too long)
+        ],
+    )
+    def test_invalid_lengths_rejected(self, raw):
+        phone, err = normalize_phone(raw)
+        assert phone is None
+        assert err is not None
 
     def test_ambiguous_short_number_fails(self):
         phone, err = normalize_phone("12345")
