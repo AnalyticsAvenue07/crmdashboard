@@ -3,6 +3,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from app.core.database import get_db
+from app.core.deps import require_admin_or_super_admin
 from app.core.config import settings
 from app.models.campaign import Campaign
 from app.services.analytics_service import analytics_service
@@ -10,7 +11,11 @@ from app.schemas.lead import PaginatedLeadsResponse, LeadDetailResponse
 
 from app.api.routes_dashboard import resolve_campaign
 
-router = APIRouter(prefix="/leads", tags=["Leads"])
+router = APIRouter(
+    prefix="/leads",
+    tags=["Leads"],
+    dependencies=[Depends(require_admin_or_super_admin)],
+)
 
 @router.get("", response_model=PaginatedLeadsResponse)
 def get_leads(

@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.core.database import get_db
+from app.core.deps import require_admin_or_super_admin, require_dashboard_read_access
 from app.core.config import settings
 from app.core.timezone import get_ist_now, to_ist_date
 from app.models.campaign import Campaign
@@ -26,7 +27,11 @@ from app.schemas.dashboard import (
 )
 from app.schemas.lead import PaginatedLeadsResponse
 
-router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
+router = APIRouter(
+    prefix="/dashboard",
+    tags=["Dashboard"],
+    dependencies=[Depends(require_dashboard_read_access)],
+)
 
 def resolve_campaign(db: Session, campaign_id: Optional[str] = None) -> Campaign:
     """
@@ -360,7 +365,11 @@ def get_assignee_transitions(
         "transitions": detail.transitions,
     }
 
-@router.get("/assignees/{assignee_id}/leads", response_model=PaginatedLeadsResponse)
+@router.get(
+    "/assignees/{assignee_id}/leads",
+    response_model=PaginatedLeadsResponse,
+    dependencies=[Depends(require_admin_or_super_admin)],
+)
 def get_assignee_leads(
     assignee_id: str,
     campaign_id: Optional[str] = Query(None),

@@ -12,6 +12,8 @@ from sqlalchemy.pool import StaticPool
 from fastapi.testclient import TestClient
 
 from app.core.database import Base, get_db
+from app.core.deps import require_approved_user
+from app.models.user import AccountStatus, User, UserRole
 from app.main import app
 from app.models.campaign import Campaign
 from app.models.lead import Lead
@@ -60,7 +62,17 @@ def client(db_session):
         finally:
             pass
 
+    test_user = User(
+        id=999,
+        full_name="Test Admin",
+        email="testadmin@example.com",
+        password_hash="x",
+        role=UserRole.ADMIN.value,
+        account_status=AccountStatus.ACTIVE.value,
+        must_change_password=False,
+    )
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[require_approved_user] = lambda: test_user
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()

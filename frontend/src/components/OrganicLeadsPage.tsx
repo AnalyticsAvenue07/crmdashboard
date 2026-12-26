@@ -15,6 +15,7 @@ import { ExportButton } from './ExportButton';
 interface OrganicLeadsPageProps {
   onSyncOrganic?: () => void;
   isSyncing?: boolean;
+  readOnly?: boolean;
 }
 
 function getTodayIST(): string {
@@ -30,7 +31,7 @@ function getTodayIST(): string {
   }
 }
 
-export const OrganicLeadsPage: React.FC<OrganicLeadsPageProps> = () => {
+export const OrganicLeadsPage: React.FC<OrganicLeadsPageProps> = ({ readOnly = false }) => {
   const qc = useQueryClient();
 
   // Date state: will initialize dynamically from earliest organic lead date
@@ -156,8 +157,9 @@ export const OrganicLeadsPage: React.FC<OrganicLeadsPageProps> = () => {
     }
   };
 
-  // Matrix Cell Drilldown
+  // Matrix Cell Drilldown (disabled for read-only Assignee role)
   const handleCohortCellClick = (params: { cohortDate?: string; currentStatus?: string }) => {
+    if (readOnly) return;
     const { cohortDate, currentStatus: status } = params;
     if (cohortDate && status) {
       setDrilldownTitle(`${status} (Created ${cohortDate})`);
@@ -182,6 +184,7 @@ export const OrganicLeadsPage: React.FC<OrganicLeadsPageProps> = () => {
   };
 
   const handleStatusCardClick = (status: string) => {
+    if (readOnly) return;
     if (!status) {
       setDrilldownTitle('All Organic Leads');
       setDrilldownSubtitle('Live TeleCRM leads where Organic Lead is enabled');
@@ -284,16 +287,18 @@ export const OrganicLeadsPage: React.FC<OrganicLeadsPageProps> = () => {
             buttonSize="sm"
           />
 
-          {/* Sync Organic Button */}
-          <button
-            onClick={() => syncMutation.mutate()}
-            disabled={isSyncing}
-            className="flex items-center gap-1.5 px-3 py-1 rounded-[6px] bg-[#3DD68C] hover:bg-[#32b575] disabled:opacity-50 text-[#0B0E14] text-[11px] font-semibold transition cursor-pointer font-sans"
-            title="Trigger live TeleCRM Organic Leads synchronization"
-          >
-            <Zap className={`h-3 w-3 ${isSyncing ? 'animate-spin' : ''}`} />
-            {isSyncing ? 'Syncing...' : 'Sync Organic'}
-          </button>
+          {/* Sync Organic Button (Hidden for read-only Assignee) */}
+          {!readOnly && (
+            <button
+              onClick={() => syncMutation.mutate()}
+              disabled={isSyncing}
+              className="flex items-center gap-1.5 px-3 py-1 rounded-[6px] bg-[#3DD68C] hover:bg-[#32b575] disabled:opacity-50 text-[#0B0E14] text-[11px] font-semibold transition cursor-pointer font-sans"
+              title="Trigger live TeleCRM Organic Leads synchronization"
+            >
+              <Zap className={`h-3 w-3 ${isSyncing ? 'animate-spin' : ''}`} />
+              {isSyncing ? 'Syncing...' : 'Sync Organic'}
+            </button>
+          )}
         </div>
       </div>
 

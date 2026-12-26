@@ -82,48 +82,62 @@ def test_lead_model_has_data_origin_and_raw_status():
 
 @pytest.mark.asyncio
 async def test_current_status_distribution_endpoint():
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        response = await client.get("/api/dashboard/current-status")
-        assert response.status_code == 200
-        data = response.json()
-        assert "total_leads" in data
-        assert "distribution" in data
-        assert "data_origin_breakdown" in data
-        assert "status_counts" in data
-        assert isinstance(data["distribution"], list)
+    from app.core.deps import require_approved_user
+    from app.models.user import AccountStatus, User, UserRole
+    test_user = User(id=999, full_name="Test Admin", email="testadmin@example.com", password_hash="x", role=UserRole.ADMIN.value, account_status=AccountStatus.ACTIVE.value, must_change_password=False)
+    app.dependency_overrides[require_approved_user] = lambda: test_user
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            response = await client.get("/api/dashboard/current-status")
+            assert response.status_code == 200
+            data = response.json()
+            assert "total_leads" in data
+            assert "distribution" in data
+            assert "data_origin_breakdown" in data
+            assert "status_counts" in data
+            assert isinstance(data["distribution"], list)
+    finally:
+        app.dependency_overrides.clear()
 
 @pytest.mark.asyncio
 async def test_reconciliation_endpoints():
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        # 1. Summary reconciliation
-        resp_sum = await client.get("/api/reconciliation/summary")
-        assert resp_sum.status_code == 200
-        data_sum = resp_sum.json()
-        assert "telecrm_reported_total" in data_sum
-        assert "db_total_unique_leads" in data_sum
-        assert "live_leads_count" in data_sum
-        assert "demo_leads_count" in data_sum
-        assert "is_reconciled" in data_sum
+    from app.core.deps import require_approved_user
+    from app.models.user import AccountStatus, User, UserRole
+    test_user = User(id=999, full_name="Test Super Admin", email="testsa@example.com", password_hash="x", role=UserRole.SUPER_ADMIN.value, account_status=AccountStatus.ACTIVE.value, must_change_password=False)
+    app.dependency_overrides[require_approved_user] = lambda: test_user
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            # 1. Summary reconciliation
+            resp_sum = await client.get("/api/reconciliation/summary")
+            assert resp_sum.status_code == 200
+            data_sum = resp_sum.json()
+            assert "telecrm_reported_total" in data_sum
+            assert "db_total_unique_leads" in data_sum
+            assert "live_leads_count" in data_sum
+            assert "demo_leads_count" in data_sum
+            assert "is_reconciled" in data_sum
 
-        # 2. Current status reconciliation
-        resp_st = await client.get("/api/reconciliation/current-status")
-        assert resp_st.status_code == 200
-        data_st = resp_st.json()
-        assert "distribution" in data_st
+            # 2. Current status reconciliation
+            resp_st = await client.get("/api/reconciliation/current-status")
+            assert resp_st.status_code == 200
+            data_st = resp_st.json()
+            assert "distribution" in data_st
 
-        # 3. Status lineage debug
-        resp_lin = await client.get("/api/debug/status-lineage")
-        assert resp_lin.status_code == 200
-        data_lin = resp_lin.json()
-        assert "lineage" in data_lin
+            # 3. Status lineage debug
+            resp_lin = await client.get("/api/debug/status-lineage")
+            assert resp_lin.status_code == 200
+            data_lin = resp_lin.json()
+            assert "lineage" in data_lin
 
-        # 4. Current status lead lineage debug
-        resp_curr_lin = await client.get("/api/debug/current-status-lineage")
-        assert resp_curr_lin.status_code == 200
-        data_curr_lin = resp_curr_lin.json()
-        assert "origin" in data_curr_lin
-        assert "total_leads" in data_curr_lin
-        assert "status_summary" in data_curr_lin
-        assert "details" in data_curr_lin
+            # 4. Current status lead lineage debug
+            resp_curr_lin = await client.get("/api/debug/current-status-lineage")
+            assert resp_curr_lin.status_code == 200
+            data_curr_lin = resp_curr_lin.json()
+            assert "origin" in data_curr_lin
+            assert "total_leads" in data_curr_lin
+            assert "status_summary" in data_curr_lin
+            assert "details" in data_curr_lin
+    finally:
+        app.dependency_overrides.clear()

@@ -5,6 +5,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.deps import require_dashboard_read_access
 from app.core.config import settings
 from app.core.timezone import get_utc_now, to_ist_date
 from app.models.campaign import Campaign
@@ -12,7 +13,10 @@ from app.models.lead import Lead
 from app.schemas.campaign import CampaignResponse, CampaignItem, CampaignListResponse
 from app.services.telecrm_sync_service import generate_telecrm_campaign_id
 
-router = APIRouter(tags=["Campaigns"])
+router = APIRouter(
+    tags=["Campaigns"],
+    dependencies=[Depends(require_dashboard_read_access)],
+)
 
 def build_campaign_item(c: Campaign, db: Session) -> CampaignItem:
     # Calculate live lead count (with fallback to any origin if 0)

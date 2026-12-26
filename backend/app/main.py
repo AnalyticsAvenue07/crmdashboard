@@ -11,6 +11,8 @@ from app.services.demo_seeder import seed_acceptance_scenario
 from app.scheduler.sync_scheduler import start_scheduler, stop_scheduler
 
 from app.api.routes_health import router as health_router
+from app.api.routes_auth import router as auth_router
+from app.api.routes_admin_users import router as admin_users_router
 from app.api.routes_campaign import router as campaign_router
 from app.api.routes_sync import router as sync_router
 from app.api.routes_dashboard import router as dashboard_router
@@ -69,18 +71,20 @@ app = FastAPI(
     redoc_url="/redoc",
 )
 
-# CORS Configuration
+# CORS Configuration — never combine wildcard "*" with allow_credentials=True
 origins = settings.get_cors_origins()
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins if origins else ["*"],
+    allow_origins=origins if origins else ["http://localhost:5173"],
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-CSRF-Token", "X-Inbound-Secret", "Accept"],
 )
 
 # Register Routers
 app.include_router(health_router, prefix="/api")
+app.include_router(auth_router, prefix="/api")
+app.include_router(admin_users_router, prefix="/api")
 app.include_router(campaign_router, prefix="/api")
 app.include_router(sync_router, prefix="/api")
 app.include_router(dashboard_router, prefix="/api")

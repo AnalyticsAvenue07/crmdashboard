@@ -6,6 +6,7 @@ from app.models.organic_sync_run import OrganicSyncRun
 from app.models.status_mapping import StatusMapping
 from app.models.assignee import Assignee
 from app.models.communication_log import CommunicationLog
+from app.models.user import User, UserSession, AuthAuditLog
 
 __all__ = [
     "Campaign",
@@ -16,4 +17,7 @@ __all__ = [
     "StatusMapping",
     "Assignee",
     "CommunicationLog",
+    "User",
+    "UserSession",
+    "AuthAuditLog",
 ]

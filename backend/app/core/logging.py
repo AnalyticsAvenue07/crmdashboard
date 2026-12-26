@@ -34,6 +34,10 @@ def setup_logging():
         handler.addFilter(SensitiveDataFilter(settings.SMTP_PASSWORD))
     if settings.WHATSAPP_BRIDGE_API_KEY:
         handler.addFilter(SensitiveDataFilter(settings.WHATSAPP_BRIDGE_API_KEY))
+    if settings.INBOUND_WEBHOOK_SECRET:
+        handler.addFilter(SensitiveDataFilter(settings.INBOUND_WEBHOOK_SECRET))
+    if settings.SUPER_ADMIN_INITIAL_PASSWORD:
+        handler.addFilter(SensitiveDataFilter(settings.SUPER_ADMIN_INITIAL_PASSWORD))
 
     root_logger = logging.getLogger()
     root_logger.setLevel(log_level)

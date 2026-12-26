@@ -5,6 +5,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.deps import require_admin_or_super_admin, require_dashboard_read_access
 from app.services.organic_analytics_service import organic_analytics_service
 from app.services.organic_sync_service import organic_sync_service, _organic_sync_lock
 from app.schemas.organic import (
@@ -18,7 +19,11 @@ from app.schemas.organic import (
 )
 from app.schemas.sync import SyncTriggerResponse
 
-router = APIRouter(prefix="/organic", tags=["Organic Leads"])
+router = APIRouter(
+    prefix="/organic",
+    tags=["Organic Leads"],
+    dependencies=[Depends(require_dashboard_read_access)],
+)
 
 
 @router.get("/summary", response_model=OrganicSummaryResponse)
@@ -69,7 +74,7 @@ def get_organic_reconciliation(
     return organic_analytics_service.get_organic_reconciliation(db, data_origin=data_origin)
 
 
-@router.get("/leads", response_model=PaginatedOrganicLeadsResponse)
+@router.get("/leads", response_model=PaginatedOrganicLeadsResponse, dependencies=[Depends(require_admin_or_super_admin)])
 def get_organic_leads(
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100),
@@ -96,7 +101,7 @@ def get_organic_leads(
     )
 
 
-@router.get("/leads/{lead_id}", response_model=OrganicLeadDetailResponse)
+@router.get("/leads/{lead_id}", response_model=OrganicLeadDetailResponse, dependencies=[Depends(require_admin_or_super_admin)])
 def get_organic_lead_detail(lead_id: int, db: Session = Depends(get_db)):
     """Fetch complete profile and status change history for an Organic Lead."""
     lead = organic_analytics_service.get_organic_lead_detail(db, lead_id)
@@ -111,7 +116,7 @@ def get_organic_sync_status(db: Session = Depends(get_db)):
     return organic_analytics_service.get_organic_sync_status(db)
 
 
-@router.post("/sync", response_model=SyncTriggerResponse)
+@router.post("/sync", response_model=SyncTriggerResponse, dependencies=[Depends(require_admin_or_super_admin)])
 async def trigger_organic_sync(
     background_tasks: BackgroundTasks,
     full_historical: bool = Query(False, description="Whether to run full historical sync")

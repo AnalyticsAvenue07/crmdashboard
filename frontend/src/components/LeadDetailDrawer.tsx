@@ -17,6 +17,7 @@ interface LeadDetailDrawerProps {
   isLoading: boolean;
   onClose: () => void;
   onAssigneeClick?: (assigneeId: string) => void;
+  canCommunicate?: boolean;
 }
 
 type ActiveModal = null | 'email' | 'whatsapp';
@@ -62,6 +63,7 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
   isLoading,
   onClose,
   onAssigneeClick,
+  canCommunicate = true,
 }) => {
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
   const [commHistory, setCommHistory] = useState<CommunicationLogItem[]>([]);
@@ -92,23 +94,23 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
   // Reset history when lead changes
   const prevLeadId = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (lead && lead.id !== prevLeadId.current) {
+    if (canCommunicate && lead && lead.id !== prevLeadId.current) {
       prevLeadId.current = lead.id;
       setCommHistory([]);
       setCommError(null);
       setExpandedLogs({});
       loadHistory(lead.id);
     }
-  }, [lead, loadHistory]);
+  }, [canCommunicate, lead, loadHistory]);
 
   // Auto-refresh communication history every 10 seconds while drawer is open
   useEffect(() => {
-    if (!isOpen || !lead) return;
+    if (!canCommunicate || !isOpen || !lead) return;
     const interval = setInterval(() => {
       loadHistory(lead.id, true);
     }, 10000);
     return () => clearInterval(interval);
-  }, [isOpen, lead, loadHistory]);
+  }, [canCommunicate, isOpen, lead, loadHistory]);
 
   const handleMessageSent = (logId: number) => {
     // Refresh history after a successful send
@@ -226,7 +228,9 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
                 </div>
               </div>
 
-              {/* ── Communication Action Buttons ── */}
+              {/* ── Communication Action Buttons (Admin & Super Admin only) ── */}
+              {canCommunicate && (
+              <>
               <div className="p-3 rounded-[6px] bg-[#1A1E29]/60 border border-[#242938] space-y-2">
                 <h3 className="font-semibold text-[#E8EAED] text-[11px] uppercase tracking-[0.04em]">
                   Send Message
@@ -463,6 +467,8 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
                   </div>
                 )}
               </div>
+              </>
+              )}
 
               {/* Historical Status Timeline */}
               <div className="space-y-2.5">

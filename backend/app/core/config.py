@@ -1,5 +1,5 @@
 import os
-from typing import List
+from typing import List, Optional
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -60,6 +60,31 @@ class Settings(BaseSettings):
     # The bridge sends this in the X-Inbound-Secret header when pushing
     # incoming WhatsApp messages to /api/communicate/inbound/whatsapp.
     INBOUND_WEBHOOK_SECRET: str = ""
+
+    # ── Authentication & RBAC Configuration ───────────────────────────────────
+    # Session tokens are cryptographically random and stored hashed in PostgreSQL.
+    AUTH_SESSION_EXPIRE_MINUTES: int = 480
+    AUTH_COOKIE_NAME: str = "telecrm_session"
+    AUTH_CSRF_COOKIE_NAME: str = "telecrm_csrf"
+    # None = auto (True in production, False otherwise)
+    AUTH_COOKIE_SECURE: Optional[bool] = None
+    AUTH_COOKIE_SAMESITE: str = "lax"
+    AUTH_LOGIN_RATE_LIMIT_MAX_ATTEMPTS: int = 10
+    AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = 900
+    AUTH_REGISTER_RATE_LIMIT_MAX_ATTEMPTS: int = 10
+    AUTH_REGISTER_RATE_LIMIT_WINDOW_SECONDS: int = 900
+    BCRYPT_ROUNDS: int = 12
+
+    # ── One-time Super Admin Bootstrap (read from environment only) ───────────
+    # Never hardcode bootstrap credentials in source code or commit real values.
+    SUPER_ADMIN_EMAIL: str = ""
+    SUPER_ADMIN_INITIAL_PASSWORD: str = ""
+    SUPER_ADMIN_FULL_NAME: str = "Super Admin"
+
+    def get_cookie_secure(self) -> bool:
+        if self.AUTH_COOKIE_SECURE is not None:
+            return bool(self.AUTH_COOKIE_SECURE)
+        return self.ENVIRONMENT.lower() == "production"
 
     @field_validator("DATABASE_URL", mode="before")
     @classmethod

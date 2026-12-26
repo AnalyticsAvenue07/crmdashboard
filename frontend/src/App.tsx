@@ -20,7 +20,13 @@ import { OrganicReconciliationPanel } from './components/OrganicReconciliationPa
 import { ExportButton } from './components/ExportButton';
 import { ToastContainer } from './components/Toast';
 import { notifyToast } from './services/exportService';
-import { ShieldCheck, Info, Sparkles, Calendar, Layers, Leaf, AlertTriangle, RefreshCw } from 'lucide-react';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { LoginPage } from './components/auth/LoginPage';
+import { RegisterPage } from './components/auth/RegisterPage';
+import { PendingApprovalPage } from './components/auth/PendingApprovalPage';
+import { ForcePasswordChangePage } from './components/auth/ForcePasswordChangePage';
+import { UserAccessManagementPage } from './components/admin/UserAccessManagementPage';
+import { ShieldCheck, Info, Sparkles, Calendar, Layers, Leaf, AlertTriangle, RefreshCw, Loader2 } from 'lucide-react';
 import { TOKENS, getPillStyle, PILL_BASE_CLASSES } from './tokens';
 
 
@@ -50,6 +56,8 @@ function getTodayIST(): string {
 
 function DashboardContent() {
   const qc = useQueryClient();
+  const { user, isSuperAdmin, canManageCrm, logout } = useAuth();
+  const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
 
   // Campaign selection state (persists in URL ?campaign=...)
   const [selectedCampaignId, setSelectedCampaignId] = useState<string>(() => {
@@ -64,10 +72,30 @@ function DashboardContent() {
   // Navigation & Deep Linking State (Section 8 & 49)
   const [activeNavTab, setActiveNavTab] = useState<string>(() => {
     const path = window.location.pathname;
+    if (path.startsWith('/user-management')) return 'user-management';
     if (path.startsWith('/assignees')) return 'assignees';
     if (path.startsWith('/organic-leads')) return 'organic';
     const params = new URLSearchParams(window.location.search);
     return params.get('tab') || 'overview';
+  });
+
+  // Guard privileged tabs client-side (backend remains authoritative)
+  useEffect(() => {
+    if (activeNavTab === 'user-management' && !isSuperAdmin) {
+      setActiveNavTab('overview');
+      window.history.replaceState(null, '', '/');
+    }
+    if (activeNavTab === 'leads' && !canManageCrm) {
+      setActiveNavTab('overview');
+      window.history.replaceState(null, '', '/');
+    }
+  }, [activeNavTab, isSuperAdmin, canManageCrm]);
+
+  const { data: adminUsersSummary } = useQuery({
+    queryKey: ['adminUsersSummary'],
+    queryFn: api.getAdminUsersSummary,
+    enabled: isSuperAdmin,
+    refetchInterval: 30000,
   });
 
   const [selectedAssigneeId, setSelectedAssigneeId] = useState<string | null>(() => {
@@ -110,6 +138,8 @@ function DashboardContent() {
       path = aId ? `/assignees/${encodeURIComponent(aId)}` : '/assignees';
     } else if (tab === 'organic') {
       path = '/organic-leads';
+    } else if (tab === 'user-management') {
+      path = '/user-management';
     } else {
       if (tab !== 'overview') {
         params.set('tab', tab);
@@ -156,7 +186,10 @@ function DashboardContent() {
         setSelectedCampaignId(urlCamp);
       }
 
-      if (path.startsWith('/assignees/')) {
+      if (path.startsWith('/user-management')) {
+        setActiveNavTab(isSuperAdmin ? 'user-management' : 'overview');
+        setSelectedAssigneeId(null);
+      } else if (path.startsWith('/assignees/')) {
         const seg = path.replace('/assignees/', '').trim();
         setActiveNavTab('assignees');
         setSelectedAssigneeId(seg ? decodeURIComponent(seg) : null);
@@ -188,6 +221,8 @@ function DashboardContent() {
   };
 
   const handleNavigateTab = (tab: string, assigneeId?: string | null) => {
+    if (tab === 'user-management' && !isSuperAdmin) return;
+    if (tab === 'leads' && !canManageCrm) return;
     setActiveNavTab(tab);
     if (tab === 'assignees') {
       setSelectedAssigneeId(assigneeId || null);
@@ -195,6 +230,9 @@ function DashboardContent() {
     } else if (tab === 'organic') {
       setSelectedAssigneeId(null);
       updateUrl(selectedCampaignId, 'organic', null);
+    } else if (tab === 'user-management') {
+      setSelectedAssigneeId(null);
+      updateUrl(selectedCampaignId, 'user-management', null);
     } else if (tab === 'leads') {
       setSelectedAssigneeId(null);
       updateUrl(selectedCampaignId, tab, null);
@@ -219,6 +257,7 @@ function DashboardContent() {
     transitionTo?: string;
     title?: string;
   }) => {
+    if (!canManageCrm) return;
     const subtitle = [
       params.assignee ? `Assignee: ${params.assignee}` : null,
       params.currentStatus ? `Status: ${params.currentStatus}` : null,
@@ -350,7 +389,7 @@ function DashboardContent() {
     queryFn: () => api.getDataIntegrity(selectedCampaignId, startDate, endDate),
   });
 
-  // Drilldown Leads Query
+  // Drilldown Leads Query (Admin & Super Admin only)
   const { data: drilldownLeads, isLoading: isDrilldownLoading } = useQuery({
     queryKey: ['drilldownLeads', selectedCampaignId, drilldownParams, drilldownSearch, drilldownPage],
     queryFn: () =>
@@ -361,14 +400,14 @@ function DashboardContent() {
         page: drilldownPage,
         pageSize: 25,
       }),
-    enabled: isDrilldownOpen,
+    enabled: isDrilldownOpen && canManageCrm,
   });
 
-  // Single Lead Detail Query
+  // Single Lead Detail Query (Admin & Super Admin only)
   const { data: leadDetail, isLoading: isDetailLoading } = useQuery({
     queryKey: ['leadDetail', selectedLeadId],
     queryFn: () => (selectedLeadId ? api.getLeadDetail(selectedLeadId) : Promise.reject('No ID')),
-    enabled: isDetailOpen && selectedLeadId !== null,
+    enabled: isDetailOpen && canManageCrm && selectedLeadId !== null,
   });
 
   // Mutations
@@ -442,6 +481,7 @@ function DashboardContent() {
   };
 
   const handleCohortCellClick = (params: { cohortDate?: string; currentStatus?: string }) => {
+    if (!canManageCrm) return;
     const { cohortDate, currentStatus: status } = params;
     if (cohortDate && status) {
       setDrilldownTitle(`${status} (Created ${cohortDate})`);
@@ -466,6 +506,7 @@ function DashboardContent() {
   };
 
   const handleCohortClick = (cohortDate: string) => {
+    if (!canManageCrm) return;
     setDrilldownTitle(`Created Cohort: ${cohortDate}`);
     setDrilldownSubtitle(`Leads that originated on ${cohortDate}`);
     setDrilldownParams({ cohortDate });
@@ -475,6 +516,7 @@ function DashboardContent() {
   };
 
   const handleTransitionClick = (fromStatus: string, toStatus: string) => {
+    if (!canManageCrm) return;
     setDrilldownTitle(`${fromStatus} → ${toStatus}`);
     setDrilldownSubtitle(`Status change transition activity`);
     setDrilldownParams({ transitionFrom: fromStatus, transitionTo: toStatus });
@@ -484,6 +526,7 @@ function DashboardContent() {
   };
 
   const handleStatusCardClick = (status: string) => {
+    if (!canManageCrm) return;
     setDrilldownTitle(`${status} Leads`);
     setDrilldownSubtitle(`Current Campaign Leads in status ${status}`);
     setDrilldownParams({ currentStatus: status });
@@ -493,6 +536,7 @@ function DashboardContent() {
   };
 
   const handleLeadClick = (leadId: number) => {
+    if (!canManageCrm) return;
     setSelectedLeadId(leadId);
     setIsDetailOpen(true);
   };
@@ -521,10 +565,16 @@ function DashboardContent() {
         isDemoMode={Boolean(summary?.data_origin_breakdown?.['DEMO'])}
         activeTab={activeNavTab}
         onTabChange={handleNavigateTab}
+        user={user}
+        isSuperAdmin={isSuperAdmin}
+        canManageCrm={canManageCrm}
+        pendingUsersCount={adminUsersSummary?.pending_count ?? 0}
+        onLogout={logout}
+        onChangePassword={() => setIsChangePasswordOpen(true)}
       />
 
       {/* Ambient background container (Only for Campaign views) */}
-      {activeNavTab !== 'assignees' && activeNavTab !== 'organic' && (
+      {activeNavTab !== 'assignees' && activeNavTab !== 'organic' && activeNavTab !== 'user-management' && (
         <div className="relative overflow-hidden border-b border-[#242938] bg-[#0B0E14]">
           <DataFlowScene className="opacity-25" />
           <div className="max-w-7xl mx-auto px-6 pt-5 pb-6 relative z-10 space-y-4">
@@ -565,9 +615,13 @@ function DashboardContent() {
       )}
 
       {/* Main Dashboard Body */}
-      {activeNavTab === 'organic' ? (
+      {activeNavTab === 'user-management' && isSuperAdmin ? (
         <main className="flex-1 p-6 space-y-6 max-w-7xl mx-auto w-full">
-          <OrganicLeadsPage />
+          <UserAccessManagementPage />
+        </main>
+      ) : activeNavTab === 'organic' ? (
+        <main className="flex-1 p-6 space-y-6 max-w-7xl mx-auto w-full">
+          <OrganicLeadsPage readOnly={!canManageCrm} />
         </main>
       ) : activeNavTab === 'assignees' ? (
         <main className="flex-1 p-6 space-y-6 max-w-7xl mx-auto w-full">
@@ -650,11 +704,13 @@ function DashboardContent() {
                     Live TeleCRM sync execution history, record counts, execution latency, and error logs.
                   </p>
                 </div>
-                <ExportButton
-                  reportType="sync-monitor"
-                  label="Export Sync Audit ▾"
-                  buttonSize="sm"
-                />
+                {canManageCrm && (
+                  <ExportButton
+                    reportType="sync-monitor"
+                    label="Export Sync Audit ▾"
+                    buttonSize="sm"
+                  />
+                )}
               </div>
               <OrganicReconciliationPanel
                 reconciliation={organicReconciliation}
@@ -813,7 +869,7 @@ function DashboardContent() {
 
       {/* Drill-down Leads Modal */}
       <LeadDrilldownModal
-        isOpen={isDrilldownOpen}
+        isOpen={isDrilldownOpen && canManageCrm}
         title={drilldownTitle}
         subtitle={drilldownSubtitle}
         leads={drilldownLeads}
@@ -834,23 +890,99 @@ function DashboardContent() {
 
       {/* Single Lead Detail Drawer */}
       <LeadDetailDrawer
-        isOpen={isDetailOpen}
+        isOpen={isDetailOpen && canManageCrm}
         lead={leadDetail}
         isLoading={isDetailLoading}
+        canCommunicate={canManageCrm}
         onAssigneeClick={(assigneeId) => {
           setIsDetailOpen(false);
           handleNavigateTab('assignees', assigneeId);
         }}
         onClose={() => setIsDetailOpen(false)}
       />
+
+      {/* Voluntary Change Password Modal */}
+      {isChangePasswordOpen && (
+        <ForcePasswordChangePage
+          isModal
+          onClose={() => setIsChangePasswordOpen(false)}
+          onSuccess={() => {
+            setIsChangePasswordOpen(false);
+            notifyToast('success', 'Password Updated', 'Your password has been changed successfully.');
+          }}
+        />
+      )}
     </div>
   );
+}
+
+function AuthGate() {
+  const { user, isLoading, isPending } = useAuth();
+  const [authView, setAuthView] = useState<'login' | 'register'>(() =>
+    window.location.pathname.startsWith('/register') ? 'register' : 'login',
+  );
+
+  useEffect(() => {
+    const onPop = () => {
+      setAuthView(window.location.pathname.startsWith('/register') ? 'register' : 'login');
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  // Redirect away from /login or /register once authenticated and active
+  useEffect(() => {
+    if (user && user.account_status === 'ACTIVE' && !user.must_change_password) {
+      if (window.location.pathname === '/login' || window.location.pathname === '/register') {
+        window.history.replaceState(null, '', '/');
+      }
+    }
+  }, [user]);
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-[#0B0E14] text-[#8A8F9C] flex flex-col items-center justify-center gap-3">
+        <Loader2 className="h-6 w-6 text-[#5B8DEF] animate-spin" />
+        <p className="text-xs font-mono">Verifying session...</p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return authView === 'register' ? (
+      <RegisterPage
+        onSwitchToLogin={() => {
+          setAuthView('login');
+          window.history.pushState(null, '', '/login');
+        }}
+      />
+    ) : (
+      <LoginPage
+        onSwitchToRegister={() => {
+          setAuthView('register');
+          window.history.pushState(null, '', '/register');
+        }}
+      />
+    );
+  }
+
+  if (isPending) {
+    return <PendingApprovalPage />;
+  }
+
+  if (user.must_change_password) {
+    return <ForcePasswordChangePage />;
+  }
+
+  return <DashboardContent />;
 }
 
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <DashboardContent />
+      <AuthProvider>
+        <AuthGate />
+      </AuthProvider>
       <ToastContainer />
     </QueryClientProvider>
   );

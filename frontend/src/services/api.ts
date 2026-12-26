@@ -32,20 +32,94 @@ import {
   SendWhatsAppResponse,
   CommunicationHistoryResponse,
 } from '../types/communication';
+import {
+  AdminUserActionResponse,
+  AdminUserSummary,
+  ChangePasswordRequest,
+  LoginRequest,
+  LoginResponse,
+  PaginatedAdminUsers,
+  PaginatedAuditLogs,
+  RegisterRequest,
+  RegisterResponse,
+  UserProfile,
+} from '../types/auth';
+
 const API_BASE = '/api';
+const CSRF_COOKIE_NAME = 'telecrm_csrf';
+
+let authExpiredHandler: (() => void) | null = null;
+
+export function setAuthExpiredHandler(handler: (() => void) | null) {
+  authExpiredHandler = handler;
+}
+
+function getCsrfTokenFromCookie(): string | null {
+  try {
+    const cookies = document.cookie ? document.cookie.split(';') : [];
+    for (const part of cookies) {
+      const [rawKey, ...rest] = part.trim().split('=');
+      if (rawKey === CSRF_COOKIE_NAME) {
+        return decodeURIComponent(rest.join('='));
+      }
+    }
+  } catch {
+    // Ignore cookie parse issues
+  }
+  return null;
+}
 
 async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
+  const method = (options?.method || 'GET').toUpperCase();
+  const isMutating = !['GET', 'HEAD', 'OPTIONS'].includes(method);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((options?.headers as Record<string, string>) || {}),
+  };
+
+  if (isMutating) {
+    const csrf = getCsrfTokenFromCookie();
+    if (csrf) {
+      headers['X-CSRF-Token'] = csrf;
+    }
+  }
+
   const res = await fetch(`${API_BASE}${url}`, {
     ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options?.headers || {}),
-    },
+    credentials: 'include',
+    headers,
   });
 
   if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`API Error ${res.status}: ${errText || res.statusText}`);
+    let detail = res.statusText || `HTTP ${res.status}`;
+    try {
+      const body = await res.json();
+      if (body && typeof body.detail === 'string') {
+        detail = body.detail;
+      } else if (body && Array.isArray(body.detail) && body.detail[0]?.msg) {
+        detail = body.detail.map((d: { msg: string }) => d.msg).join(' ');
+      }
+    } catch {
+      try {
+        const text = await res.text();
+        if (text) detail = text;
+      } catch {
+        // ignore
+      }
+    }
+
+    if (
+      res.status === 401 &&
+      !url.startsWith('/auth/login') &&
+      !url.startsWith('/auth/register') &&
+      !url.startsWith('/auth/me')
+    ) {
+      if (authExpiredHandler) authExpiredHandler();
+    }
+
+    const err = new Error(detail) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
   }
 
   return res.json();
@@ -285,6 +359,86 @@ export const api = {
     if (direction) params.append('direction', direction);
     params.append('limit', limit.toString());
     return fetchJson<CommunicationHistoryResponse>(`/leads/${leadId}/communicate?${params.toString()}`);
+  },
+
+  // --------------------------------------------------
+  // Authentication & RBAC API Methods
+  // --------------------------------------------------
+  register: (req: RegisterRequest) =>
+    fetchJson<RegisterResponse>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+
+  login: (req: LoginRequest) =>
+    fetchJson<LoginResponse>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+
+  logout: () =>
+    fetchJson<{ message: string }>('/auth/logout', {
+      method: 'POST',
+    }),
+
+  getMe: () => fetchJson<UserProfile>('/auth/me'),
+
+  changePassword: (req: ChangePasswordRequest) =>
+    fetchJson<{ message: string; user: UserProfile }>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+
+  // --------------------------------------------------
+  // Super Admin User Access Management API Methods
+  // --------------------------------------------------
+  getAdminUsersSummary: () => fetchJson<AdminUserSummary>('/admin/users/summary'),
+
+  getAdminUsers: (params: { status?: string; search?: string; page?: number; pageSize?: number }) => {
+    const query = new URLSearchParams();
+    if (params.status) query.append('status', params.status);
+    if (params.search) query.append('search', params.search);
+    if (params.page) query.append('page', String(params.page));
+    if (params.pageSize) query.append('page_size', String(params.pageSize));
+    return fetchJson<PaginatedAdminUsers>(`/admin/users?${query.toString()}`);
+  },
+
+  approveUser: (userId: number, role: 'ADMIN' | 'ASSIGNEE') =>
+    fetchJson<AdminUserActionResponse>(`/admin/users/${userId}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ role }),
+    }),
+
+  rejectUser: (userId: number, reason?: string) =>
+    fetchJson<AdminUserActionResponse>(`/admin/users/${userId}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason || null }),
+    }),
+
+  changeUserRole: (userId: number, role: 'ADMIN' | 'ASSIGNEE') =>
+    fetchJson<AdminUserActionResponse>(`/admin/users/${userId}/role`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role }),
+    }),
+
+  suspendUser: (userId: number, reason?: string) =>
+    fetchJson<AdminUserActionResponse>(`/admin/users/${userId}/suspend`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason || null }),
+    }),
+
+  restoreUser: (userId: number) =>
+    fetchJson<AdminUserActionResponse>(`/admin/users/${userId}/restore`, {
+      method: 'POST',
+    }),
+
+  getAdminAuditLogs: (params: { action?: string; targetUserId?: number; page?: number; pageSize?: number }) => {
+    const query = new URLSearchParams();
+    if (params.action) query.append('action', params.action);
+    if (params.targetUserId) query.append('target_user_id', String(params.targetUserId));
+    if (params.page) query.append('page', String(params.page));
+    if (params.pageSize) query.append('page_size', String(params.pageSize));
+    return fetchJson<PaginatedAuditLogs>(`/admin/audit-logs?${query.toString()}`);
   },
 };
 

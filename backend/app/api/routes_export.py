@@ -11,13 +11,18 @@ from fastapi import APIRouter, Depends, Query, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.deps import require_admin_or_super_admin, require_dashboard_read_access
 from app.core.timezone import get_ist_now
 from app.api.routes_dashboard import resolve_campaign, resolve_dates
 from app.services.export.export_service import export_service
 
 logger = logging.getLogger("telecrm_analytics.export_routes")
 
-router = APIRouter(prefix="/export", tags=["Export & Download"])
+router = APIRouter(
+    prefix="/export",
+    tags=["Export & Download"],
+    dependencies=[Depends(require_dashboard_read_access)],
+)
 
 
 def _respond_file(payload, fmt: str) -> Response:
@@ -121,7 +126,7 @@ def export_assignees(
     return _respond_file(payload, format)
 
 
-@router.get("/status-changes")
+@router.get("/status-changes", dependencies=[Depends(require_admin_or_super_admin)])
 def export_status_changes(
     format: str = Query("csv", description="Export format: pdf, csv, docx, xlsx"),
     campaign_id: Optional[str] = Query(None),
@@ -137,7 +142,7 @@ def export_status_changes(
     return _respond_file(payload, format)
 
 
-@router.get("/leads")
+@router.get("/leads", dependencies=[Depends(require_admin_or_super_admin)])
 def export_leads(
     format: str = Query("csv", description="Export format: pdf, csv, docx, xlsx"),
     campaign_id: Optional[str] = Query(None),
@@ -183,7 +188,7 @@ def export_reconciliation(
     return _respond_file(payload, format)
 
 
-@router.get("/sync-monitor")
+@router.get("/sync-monitor", dependencies=[Depends(require_admin_or_super_admin)])
 def export_sync_monitor(
     format: str = Query("csv", description="Export format: pdf, csv, docx, xlsx"),
     db: Session = Depends(get_db),
@@ -232,7 +237,7 @@ def export_organic_cohorts(
     return _respond_file(payload, format)
 
 
-@router.get("/organic-leads")
+@router.get("/organic-leads", dependencies=[Depends(require_admin_or_super_admin)])
 def export_organic_leads(
     format: str = Query("csv", description="Export format: pdf, csv, docx, xlsx"),
     page: int = Query(1, ge=1),

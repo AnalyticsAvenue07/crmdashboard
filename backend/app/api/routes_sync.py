@@ -2,6 +2,7 @@ import asyncio
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy.orm import Session
 from app.core.database import get_db
+from app.core.deps import require_admin_or_super_admin, require_dashboard_read_access
 from app.core.timezone import format_ist
 from app.models.sync_run import SyncRun
 from app.schemas.sync import SyncStatusResponse, SyncTriggerResponse
@@ -11,7 +12,7 @@ from app.services.demo_seeder import seed_acceptance_scenario
 
 router = APIRouter(prefix="/sync", tags=["Sync"])
 
-@router.get("/status", response_model=SyncStatusResponse)
+@router.get("/status", response_model=SyncStatusResponse, dependencies=[Depends(require_dashboard_read_access)])
 def get_sync_status(db: Session = Depends(get_db)):
     """Returns the current synchronization status, last success, and next scheduled run."""
     last_run = db.query(SyncRun).order_by(SyncRun.started_at.desc()).first()
@@ -64,7 +65,7 @@ def get_sync_status(db: Session = Depends(get_db)):
         error_message=last_run.error_message if last_run and last_run.status == "FAILED" else None,
     )
 
-@router.post("/run", response_model=SyncTriggerResponse)
+@router.post("/run", response_model=SyncTriggerResponse, dependencies=[Depends(require_admin_or_super_admin)])
 async def trigger_manual_sync(
     background_tasks: BackgroundTasks,
     full_historical: bool = Query(False, description="Whether to run full historical sync")
@@ -84,7 +85,7 @@ async def trigger_manual_sync(
         message="Manual synchronization initiated. Check /api/sync/status for progress."
     )
 
-@router.post("/seed-demo", response_model=SyncTriggerResponse)
+@router.post("/seed-demo", response_model=SyncTriggerResponse, dependencies=[Depends(require_admin_or_super_admin)])
 def seed_demo_data(db: Session = Depends(get_db)):
     """Seeds the exact 5-lead acceptance test fixture and realistic demo dataset."""
     from app.core.config import settings

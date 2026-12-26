@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.deps import require_admin_or_super_admin
 from app.models.lead import Lead
 from app.schemas.communication import (
     SendEmailRequest,
@@ -30,7 +31,11 @@ from app.services.whatsapp_service import check_bridge_connectivity
 
 logger = logging.getLogger("telecrm_analytics.routes_communicate")
 
-router = APIRouter(prefix="/leads", tags=["Communications"])
+router = APIRouter(
+    prefix="/leads",
+    tags=["Communications"],
+    dependencies=[Depends(require_admin_or_super_admin)],
+)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

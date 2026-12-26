@@ -1,6 +1,7 @@
 import React from 'react';
-import { RefreshCw, Zap, Database, CheckCircle2, AlertTriangle, XCircle, ShieldCheck } from 'lucide-react';
+import { RefreshCw, Zap, Database, CheckCircle2, AlertTriangle, XCircle, ShieldCheck, LogOut, KeyRound, Users } from 'lucide-react';
 import { SyncStatus, OrganicSyncStatus, Campaign } from '../types/dashboard';
+import { UserProfile } from '../types/auth';
 import { getPillStyle, PILL_BASE_CLASSES } from '../tokens';
 import { CampaignSelector } from './CampaignSelector';
 
@@ -25,6 +26,12 @@ interface NavbarProps {
   isDemoMode?: boolean;
   activeTab?: string;
   onTabChange?: (tab: string) => void;
+  user?: UserProfile | null;
+  isSuperAdmin?: boolean;
+  canManageCrm?: boolean;
+  pendingUsersCount?: number;
+  onLogout?: () => void;
+  onChangePassword?: () => void;
 }
 
 
@@ -69,8 +76,15 @@ export const Navbar: React.FC<NavbarProps> = ({
   isDemoMode = false,
   activeTab = 'overview',
   onTabChange,
+  user,
+  isSuperAdmin = false,
+  canManageCrm = false,
+  pendingUsersCount = 0,
+  onLogout,
+  onChangePassword,
 }) => {
   const isOrganicTab = activeTab === 'organic';
+  const isUserMgmtTab = activeTab === 'user-management';
 
   // Campaign Sync status (never display COMPLETE for IDLE or unknown state)
   const isPartial = syncStatus?.status === 'PARTIAL SYNC' || syncStatus?.status === 'PARTIAL';
@@ -103,16 +117,41 @@ export const Navbar: React.FC<NavbarProps> = ({
   const currentSyncPill = isOrganicTab ? organicSyncPill : campaignSyncPill;
   const currentIsSyncing = isOrganicTab ? isOrganicSyncing : isSyncing;
 
-  const navItems = [
+  const navItems: { id: string; label: string; highlight?: boolean; badgeCount?: number; isAdmin?: boolean }[] = [
     { id: 'overview', label: 'Overview' },
     { id: 'cohorts', label: 'Created-On Cohorts' },
     { id: 'assignees', label: 'Assignee Performance' },
     { id: 'transitions', label: 'Status Changes' },
-    { id: 'leads', label: 'Leads' },
+    ...(canManageCrm ? [{ id: 'leads', label: 'Leads' }] : []),
     { id: 'reconciliation', label: 'Reconciliation' },
     { id: 'sync', label: 'Sync Monitor' },
     { id: 'organic', label: 'Organic Leads', highlight: true },
+    ...(isSuperAdmin
+      ? [
+          {
+            id: 'user-management',
+            label: 'User Access Management',
+            isAdmin: true,
+            badgeCount: pendingUsersCount,
+          },
+        ]
+      : []),
   ];
+
+  const roleBadgeLabel =
+    user?.role === 'SUPER_ADMIN'
+      ? 'SUPER ADMIN'
+      : user?.role === 'ADMIN'
+      ? 'ADMIN'
+      : user?.role === 'ASSIGNEE'
+      ? 'ASSIGNEE'
+      : '';
+  const roleBadgeClasses =
+    user?.role === 'SUPER_ADMIN'
+      ? 'bg-[#A78BFA]/12 border-[#A78BFA]/40 text-[#C4B5FD]'
+      : user?.role === 'ADMIN'
+      ? 'bg-[#5B8DEF]/10 border-[#5B8DEF]/35 text-[#5B8DEF]'
+      : 'bg-[#2DD4BF]/10 border-[#2DD4BF]/35 text-[#2DD4BF]';
 
   return (
     <header className="border-b border-[#242938] bg-[#0B0E14]/90 backdrop-blur-md sticky top-0 z-40 px-6 pt-3 pb-0">
@@ -247,20 +286,21 @@ export const Navbar: React.FC<NavbarProps> = ({
             Refresh
           </button>
 
-          {/* Sync Button */}
-          <button
-            onClick={isOrganicTab ? (onOrganicSyncNow || onSyncNow) : onSyncNow}
-            disabled={currentIsSyncing}
-            className="flex items-center gap-1.5 px-3 py-1 rounded-[6px] bg-[#5B8DEF] hover:bg-[#4C7FE5] disabled:opacity-50 text-[#0B0E14] text-[11px] font-semibold transition cursor-pointer"
-            title={isOrganicTab ? "Trigger live TeleCRM Organic Leads synchronization" : "Trigger live TeleCRM Campaign synchronization"}
-          >
-            <Zap className={`h-3 w-3 ${currentIsSyncing ? 'animate-spin' : ''}`} />
-            {currentIsSyncing ? 'Syncing...' : isOrganicTab ? 'Sync Organic' : 'Sync TeleCRM'}
-          </button>
+          {/* Sync Button (Hidden for read-only Assignee) */}
+          {canManageCrm && !isUserMgmtTab && (
+            <button
+              onClick={isOrganicTab ? (onOrganicSyncNow || onSyncNow) : onSyncNow}
+              disabled={currentIsSyncing}
+              className="flex items-center gap-1.5 px-3 py-1 rounded-[6px] bg-[#5B8DEF] hover:bg-[#4C7FE5] disabled:opacity-50 text-[#0B0E14] text-[11px] font-semibold transition cursor-pointer"
+              title={isOrganicTab ? "Trigger live TeleCRM Organic Leads synchronization" : "Trigger live TeleCRM Campaign synchronization"}
+            >
+              <Zap className={`h-3 w-3 ${currentIsSyncing ? 'animate-spin' : ''}`} />
+              {currentIsSyncing ? 'Syncing...' : isOrganicTab ? 'Sync Organic' : 'Sync TeleCRM'}
+            </button>
+          )}
 
-
-          {/* Seed Demo Leads Fixture Button (Hidden in Live TeleCRM & Production Modes) */}
-          {!isProduction && isDemoMode && (
+          {/* Seed Demo Leads Fixture Button (Hidden in Live TeleCRM, Production, and for Assignee) */}
+          {canManageCrm && !isProduction && isDemoMode && (
             <button
               onClick={onSeedDemo}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#12151D] hover:bg-[#1A1E29] text-[#8A8F9C] hover:text-[#E8EAED] text-[11px] font-medium border border-[#242938] transition cursor-pointer"
@@ -269,6 +309,41 @@ export const Navbar: React.FC<NavbarProps> = ({
               <Database className="h-3 w-3 text-[#5B8DEF]" />
               Seed Demo
             </button>
+          )}
+
+          {/* Authenticated User Account Menu */}
+          {user && (
+            <div className="flex items-center gap-1.5 pl-2 ml-1 border-l border-[#242938]">
+              <div className="hidden sm:flex flex-col items-end leading-tight pr-1">
+                <span className="text-[11px] font-medium text-[#E8EAED] max-w-[140px] truncate">
+                  {user.full_name}
+                </span>
+                {roleBadgeLabel && (
+                  <span className={`text-[9px] font-mono font-semibold px-1.5 py-0.2 rounded-[3px] border ${roleBadgeClasses}`}>
+                    {roleBadgeLabel}
+                  </span>
+                )}
+              </div>
+              {onChangePassword && (
+                <button
+                  onClick={onChangePassword}
+                  className="p-1.5 rounded-[6px] bg-[#12151D] hover:bg-[#1A1E29] text-[#8A8F9C] hover:text-[#E8EAED] border border-[#242938] transition cursor-pointer"
+                  title="Change Password"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                </button>
+              )}
+              {onLogout && (
+                <button
+                  onClick={onLogout}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-[#12151D] hover:bg-[#1A1E29] text-[#8A8F9C] hover:text-[#F0655B] text-[11px] font-medium border border-[#242938] transition cursor-pointer"
+                  title="Sign Out"
+                >
+                  <LogOut className="h-3 w-3" />
+                  <span className="hidden md:inline">Sign Out</span>
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -287,10 +362,16 @@ export const Navbar: React.FC<NavbarProps> = ({
                   : 'border-transparent text-[#8A8F9C] hover:text-[#E8EAED] hover:border-[#565B68]'
               }`}
             >
+              {item.isAdmin && <Users className="h-3.5 w-3.5" />}
               <span>{item.label}</span>
               {item.highlight && (
                 <span className="text-[9px] px-1.5 py-0.2 rounded font-mono font-bold bg-[#5B8DEF]/20 text-[#5B8DEF] border border-[#5B8DEF]/30">
                   NEW
+                </span>
+              )}
+              {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                <span className="text-[10px] px-1.5 py-0.2 rounded font-mono font-bold bg-[#5B8DEF]/20 text-[#5B8DEF] border border-[#5B8DEF]/40">
+                  {item.badgeCount}
                 </span>
               )}
             </button>

@@ -8,6 +8,8 @@ import httpx
 import pytest
 
 from app.core.database import get_db
+from app.core.deps import require_approved_user
+from app.models.user import AccountStatus, User, UserRole
 from app.core.timezone import APP_TIMEZONE
 from app.main import app
 from app.models.campaign import Campaign
@@ -31,7 +33,17 @@ def make_ist_utc(year: int, month: int, day: int, hour: int = 12, minute: int = 
 # ==============================================================================
 @pytest.fixture
 def test_client(db_session):
+    test_user = User(
+        id=999,
+        full_name="Test Admin",
+        email="testadmin@example.com",
+        password_hash="x",
+        role=UserRole.ADMIN.value,
+        account_status=AccountStatus.ACTIVE.value,
+        must_change_password=False,
+    )
     app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[require_approved_user] = lambda: test_user
     transport = httpx.ASGITransport(app=app)
     client = httpx.AsyncClient(transport=transport, base_url="http://testserver")
     yield client

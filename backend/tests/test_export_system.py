@@ -14,6 +14,8 @@ from app.models.campaign import Campaign
 from app.models.lead import Lead
 from app.models.lead_status_history import LeadStatusHistory
 from app.core.database import get_db
+from app.core.deps import require_approved_user
+from app.models.user import AccountStatus, User, UserRole
 from app.services.status_service import compute_event_hash
 from app.services.analytics_service import analytics_service
 
@@ -78,7 +80,17 @@ def export_test_data(db_session):
     db_session.add_all([h1, h2])
     db_session.commit()
 
+    test_user = User(
+        id=999,
+        full_name="Test Admin",
+        email="testadmin@example.com",
+        password_hash="x",
+        role=UserRole.ADMIN.value,
+        account_status=AccountStatus.ACTIVE.value,
+        must_change_password=False,
+    )
     app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[require_approved_user] = lambda: test_user
 
     yield {
         "camp_a": camp_a,
@@ -273,7 +285,7 @@ async def test_reconciliation_export(export_test_data):
 
 
 @pytest.mark.asyncio
-async def test_sync_monitor_export():
+async def test_sync_monitor_export(export_test_data):
     """Test Sync Monitor export."""
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:

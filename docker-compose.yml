@@ -71,6 +71,19 @@ services:
       # ── Inbound WhatsApp Security ─────────────────────────────────────────
       # Shared secret between bridge and backend for inbound webhook auth.
       - INBOUND_WEBHOOK_SECRET=${INBOUND_WEBHOOK_SECRET:-}
+      # ── Authentication & RBAC ─────────────────────────────────────────────
+      - AUTH_SESSION_EXPIRE_MINUTES=${AUTH_SESSION_EXPIRE_MINUTES:-480}
+      - AUTH_COOKIE_SECURE=${AUTH_COOKIE_SECURE:-true}
+      - AUTH_COOKIE_SAMESITE=${AUTH_COOKIE_SAMESITE:-lax}
+      - AUTH_LOGIN_RATE_LIMIT_MAX_ATTEMPTS=${AUTH_LOGIN_RATE_LIMIT_MAX_ATTEMPTS:-10}
+      - AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS=${AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS:-900}
+      - AUTH_REGISTER_RATE_LIMIT_MAX_ATTEMPTS=${AUTH_REGISTER_RATE_LIMIT_MAX_ATTEMPTS:-10}
+      - AUTH_REGISTER_RATE_LIMIT_WINDOW_SECONDS=${AUTH_REGISTER_RATE_LIMIT_WINDOW_SECONDS:-900}
+      - BCRYPT_ROUNDS=${BCRYPT_ROUNDS:-12}
+      # ── One-time Super Admin Bootstrap (CLI only — do not hardcode) ───────
+      - SUPER_ADMIN_EMAIL=${SUPER_ADMIN_EMAIL:-}
+      - SUPER_ADMIN_INITIAL_PASSWORD=${SUPER_ADMIN_INITIAL_PASSWORD:-}
+      - SUPER_ADMIN_FULL_NAME=${SUPER_ADMIN_FULL_NAME:-Super Admin}
     ports:
       # Bound to 127.0.0.1 only for local proxy security; public access goes through Nginx
       - "127.0.0.1:8000:8000"

@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from app.core.database import get_db
+from app.core.deps import require_dashboard_read_access
 from app.core.config import settings
 from app.models.campaign import Campaign
 from app.models.lead import Lead
@@ -11,7 +12,10 @@ from app.services.status_service import CANONICAL_STATUSES
 from app.schemas.analytics import AssigneeAnalyticsResponse, AssigneePerformance
 from app.api.routes_dashboard import resolve_campaign
 
-router = APIRouter(tags=["Analytics & Metadata"])
+router = APIRouter(
+    tags=["Analytics & Metadata"],
+    dependencies=[Depends(require_dashboard_read_access)],
+)
 
 @router.get("/statuses")
 def get_statuses(db: Session = Depends(get_db)):

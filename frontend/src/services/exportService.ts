@@ -88,6 +88,7 @@ export async function downloadExport(params: ExportParams): Promise<string> {
 
   const response = await fetch(url, {
     method: 'GET',
+    credentials: 'include',
     headers: {
       Accept: '*/*',
     },

@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import distinct, func
 
 from app.core.database import get_db
+from app.core.deps import require_dashboard_read_access, require_super_admin
 from app.core.config import settings
 from app.models.campaign import Campaign
 from app.models.lead import Lead
@@ -15,7 +16,7 @@ from app.api.routes_dashboard import resolve_campaign
 
 router = APIRouter(tags=["Reconciliation"])
 
-@router.get("/reconciliation/summary", response_model=ReconciliationResponse)
+@router.get("/reconciliation/summary", response_model=ReconciliationResponse, dependencies=[Depends(require_dashboard_read_access)])
 def get_reconciliation_summary(
     campaign_id: Optional[str] = Query(None),
     data_origin: Optional[str] = Query(None),
@@ -25,7 +26,7 @@ def get_reconciliation_summary(
     campaign = resolve_campaign(db, campaign_id)
     return analytics_service.get_reconciliation(db, campaign.id, data_origin=data_origin)
 
-@router.get("/reconciliation/current-status", response_model=CurrentStatusDistributionResponse)
+@router.get("/reconciliation/current-status", response_model=CurrentStatusDistributionResponse, dependencies=[Depends(require_dashboard_read_access)])
 def get_reconciliation_current_status(
     campaign_id: Optional[str] = Query(None),
     data_origin: Optional[str] = Query(None),
@@ -36,7 +37,7 @@ def get_reconciliation_current_status(
     return analytics_service.get_current_status_distribution(db, campaign.id, data_origin=data_origin)
 
 
-@router.get("/debug/status-lineage")
+@router.get("/debug/status-lineage", dependencies=[Depends(require_super_admin)])
 def get_status_lineage(
     campaign_id: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
@@ -79,7 +80,7 @@ def get_status_lineage(
         "lineage": lineage
     }
 
-@router.get("/debug/current-status-lineage")
+@router.get("/debug/current-status-lineage", dependencies=[Depends(require_super_admin)])
 def get_current_status_lineage(
     campaign_id: Optional[str] = Query(None),
     data_origin: Optional[str] = Query(None),

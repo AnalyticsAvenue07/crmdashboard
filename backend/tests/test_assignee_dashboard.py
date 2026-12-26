@@ -664,7 +664,19 @@ async def test_assignee_cohorts_api_without_dates(test_campaign, db_session):
     db_session.add(lead)
     db_session.commit()
 
+    from app.core.deps import require_approved_user
+    from app.models.user import AccountStatus, User, UserRole
+    test_user = User(
+        id=999,
+        full_name="Test Admin",
+        email="testadmin@example.com",
+        password_hash="x",
+        role=UserRole.ADMIN.value,
+        account_status=AccountStatus.ACTIVE.value,
+        must_change_password=False,
+    )
     app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[require_approved_user] = lambda: test_user
     try:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
