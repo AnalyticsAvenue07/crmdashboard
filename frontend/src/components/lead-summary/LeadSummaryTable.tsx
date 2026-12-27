@@ -221,7 +221,7 @@ export const LeadSummaryTable: React.FC<LeadSummaryTableProps> = ({
             aria-label="Rows per page"
             className="tc-input px-2 py-1 text-[11px] font-mono cursor-pointer"
           >
-            {[25, 50, 100].map((s) => (
+            {[5, 25, 50, 100].map((s) => (
               <option key={s} value={s}>
                 {s}
               </option>
