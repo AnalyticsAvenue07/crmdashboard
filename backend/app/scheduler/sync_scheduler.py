@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 from typing import Optional
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.core.timezone import APP_TIMEZONE, format_ist
 from app.services.telecrm_sync_service import telecrm_sync_service
 from app.services.organic_sync_service import organic_sync_service
+from app.services.lead_lifecycle_sync_service import lead_lifecycle_sync_service
 
 logger = logging.getLogger("telecrm_analytics.scheduler")
 
@@ -26,6 +27,22 @@ async def scheduled_sync_job():
         await organic_sync_service.run_organic_sync(full_historical=False)
     except Exception as e:
         logger.error(f"SCHEDULED_ORGANIC_SYNC_ERROR | error={str(e)}")
+
+
+async def scheduled_lifecycle_sync_job():
+    """
+    Bounded incremental lifecycle sync using TeleCRM modified_on watermark.
+    Runs on a staggered schedule so it never collides with the main sync job.
+    """
+    logger.info("SCHEDULED_LIFECYCLE_SYNC_TRIGGERED | running incremental history sync")
+    try:
+        await lead_lifecycle_sync_service.run_lifecycle_sync(
+            mode="INCREMENTAL",
+            trigger_source="SCHEDULED",
+            resume=True,
+        )
+    except Exception as e:
+        logger.error(f"SCHEDULED_LIFECYCLE_SYNC_ERROR | error={str(e)}")
 
 
 async def scheduled_imap_poll():
@@ -55,6 +72,21 @@ def start_scheduler():
         id="telecrm_sync_job",
         name=f"TeleCRM Sync every {interval_hours} hours",
         replace_existing=True,
+        max_instances=1,
+    )
+
+    lc_interval_hours = max(1, getattr(settings, "LIFECYCLE_SYNC_INTERVAL_HOURS", 6))
+    scheduler.add_job(
+        scheduled_lifecycle_sync_job,
+        trigger=IntervalTrigger(
+            hours=lc_interval_hours,
+            start_date=datetime.now(APP_TIMEZONE) + timedelta(minutes=15),
+            timezone=APP_TIMEZONE,
+        ),
+        id="telecrm_lifecycle_incremental_job",
+        name=f"TeleCRM Lifecycle Incremental Sync every {lc_interval_hours} hours",
+        replace_existing=True,
+        max_instances=1,
     )
 
     # IMAP polling — always schedule (no-ops if IMAP_HOST not configured)
@@ -87,6 +119,15 @@ def get_next_sync_time() -> Optional[str]:
     global scheduler
     if scheduler and scheduler.running:
         job = scheduler.get_job("telecrm_sync_job")
+        if job and job.next_run_time:
+            return format_ist(job.next_run_time)
+    return None
+
+
+def get_next_lifecycle_sync_time() -> Optional[str]:
+    global scheduler
+    if scheduler and scheduler.running:
+        job = scheduler.get_job("telecrm_lifecycle_incremental_job")
         if job and job.next_run_time:
             return format_ist(job.next_run_time)
     return None

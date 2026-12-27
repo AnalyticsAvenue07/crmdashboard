@@ -44,6 +44,16 @@ import {
   RegisterResponse,
   UserProfile,
 } from '../types/auth';
+import {
+  LeadLifecycleTimelineResponse,
+  LeadSummaryAssigneeResponse,
+  LeadSummaryFiltersResponse,
+  LeadSummaryQueryFilters,
+  LeadSummaryStats,
+  LifecycleSyncStatusResponse,
+  OtherActivitiesResponse,
+  PaginatedLeadSummary,
+} from '../types/leadSummary';
 
 const API_BASE = '/api';
 const CSRF_COOKIE_NAME = 'telecrm_csrf';
@@ -440,6 +450,66 @@ export const api = {
     if (params.pageSize) query.append('page_size', String(params.pageSize));
     return fetchJson<PaginatedAuditLogs>(`/admin/audit-logs?${query.toString()}`);
   },
+
+  // --------------------------------------------------
+  // Lead Summary — All-Campaign Lifecycle Analytics
+  // --------------------------------------------------
+  getLeadSummaryStats: (filters: LeadSummaryQueryFilters) => {
+    const q = new URLSearchParams();
+    if (filters.campaignKey && filters.campaignKey !== 'all') q.append('campaign_key', filters.campaignKey);
+    if (filters.assignee && filters.assignee !== 'all') q.append('assignee', filters.assignee);
+    if (filters.currentStatus && filters.currentStatus !== 'all') q.append('current_status', filters.currentStatus);
+    if (filters.completeness && filters.completeness !== 'all') q.append('completeness', filters.completeness);
+    if (filters.startDate) q.append('start_date', filters.startDate);
+    if (filters.endDate) q.append('end_date', filters.endDate);
+    if (filters.search) q.append('search', filters.search);
+    return fetchJson<LeadSummaryStats>(`/lead-summary/stats?${q.toString()}`);
+  },
+
+  getLeadSummaryLeads: (filters: LeadSummaryQueryFilters) => {
+    const q = new URLSearchParams();
+    if (filters.campaignKey && filters.campaignKey !== 'all') q.append('campaign_key', filters.campaignKey);
+    if (filters.assignee && filters.assignee !== 'all') q.append('assignee', filters.assignee);
+    if (filters.currentStatus && filters.currentStatus !== 'all') q.append('current_status', filters.currentStatus);
+    if (filters.completeness && filters.completeness !== 'all') q.append('completeness', filters.completeness);
+    if (filters.startDate) q.append('start_date', filters.startDate);
+    if (filters.endDate) q.append('end_date', filters.endDate);
+    if (filters.search) q.append('search', filters.search);
+    q.append('page', String(filters.page || 1));
+    q.append('page_size', String(filters.pageSize || 25));
+    q.append('sort_by', filters.sortBy || 'original_created_at');
+    q.append('sort_dir', filters.sortDir || 'desc');
+    return fetchJson<PaginatedLeadSummary>(`/lead-summary/leads?${q.toString()}`);
+  },
+
+  getLeadSummaryTimeline: (lifecycleLeadId: number) =>
+    fetchJson<LeadLifecycleTimelineResponse>(`/lead-summary/leads/${lifecycleLeadId}/timeline`),
+
+  getLeadSummaryOtherActivities: (lifecycleLeadId: number, skip = 0, limit = 10) =>
+    fetchJson<OtherActivitiesResponse>(`/lead-summary/leads/${lifecycleLeadId}/other-activities?skip=${skip}&limit=${limit}`),
+
+  getLeadSummaryAssignees: (filters: LeadSummaryQueryFilters) => {
+    const q = new URLSearchParams();
+    if (filters.campaignKey && filters.campaignKey !== 'all') q.append('campaign_key', filters.campaignKey);
+    if (filters.assignee && filters.assignee !== 'all') q.append('assignee', filters.assignee);
+    if (filters.startDate) q.append('start_date', filters.startDate);
+    if (filters.endDate) q.append('end_date', filters.endDate);
+    return fetchJson<LeadSummaryAssigneeResponse>(`/lead-summary/assignees?${q.toString()}`);
+  },
+
+  getLeadSummaryFilters: () => fetchJson<LeadSummaryFiltersResponse>('/lead-summary/filters'),
+
+  getLeadSummarySyncStatus: () => fetchJson<LifecycleSyncStatusResponse>('/lead-summary/sync/status'),
+
+  triggerLeadSummarySync: (mode: 'INCREMENTAL' | 'FULL_BACKFILL' | 'RETRY_FAILED' = 'INCREMENTAL') =>
+    fetchJson<{ status: string; message: string; mode: string }>(`/lead-summary/sync/run?mode=${mode}`, {
+      method: 'POST',
+    }),
+
+  refreshLeadSummarySingleLead: (telecrmLeadId: string) =>
+    fetchJson<LeadLifecycleTimelineResponse>(`/lead-summary/sync/lead/${encodeURIComponent(telecrmLeadId)}`, {
+      method: 'POST',
+    }),
 };
 
 

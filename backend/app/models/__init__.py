@@ -7,6 +7,14 @@ from app.models.status_mapping import StatusMapping
 from app.models.assignee import Assignee
 from app.models.communication_log import CommunicationLog
 from app.models.user import User, UserSession, AuthAuditLog
+from app.models.lead_lifecycle import (
+    TelecrmPipelineStatus,
+    LeadLifecycleRecord,
+    LeadLifecycleCampaign,
+    LeadLifecycleEvent,
+    LifecycleSyncRun,
+    LifecycleCampaignSyncState,
+)
 
 __all__ = [
     "Campaign",
@@ -20,4 +28,10 @@ __all__ = [
     "User",
     "UserSession",
     "AuthAuditLog",
+    "TelecrmPipelineStatus",
+    "LeadLifecycleRecord",
+    "LeadLifecycleCampaign",
+    "LeadLifecycleEvent",
+    "LifecycleSyncRun",
+    "LifecycleCampaignSyncState",
 ]

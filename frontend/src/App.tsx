@@ -15,6 +15,7 @@ import { CurrentStatusDonut } from './components/CurrentStatusDonut';
 import { ReconciliationPanel } from './components/ReconciliationPanel';
 import { AssigneePerformancePage } from './components/AssigneePerformancePage';
 import { OrganicLeadsPage } from './components/OrganicLeadsPage';
+import { LeadSummaryPage } from './components/LeadSummaryPage';
 import { OrganicReconciliationPanel } from './components/OrganicReconciliationPanel';
 import { ExportButton } from './components/ExportButton';
 import { ToastContainer } from './components/Toast';
@@ -72,6 +73,7 @@ function DashboardContent() {
   const [activeNavTab, setActiveNavTab] = useState<string>(() => {
     const path = window.location.pathname;
     if (path.startsWith('/user-management')) return 'user-management';
+    if (path.startsWith('/lead-summary')) return 'lead-summary';
     if (path.startsWith('/assignees')) return 'assignees';
     if (path.startsWith('/organic-leads')) return 'organic';
     const params = new URLSearchParams(window.location.search);
@@ -84,7 +86,7 @@ function DashboardContent() {
       setActiveNavTab('overview');
       window.history.replaceState(null, '', '/');
     }
-    if (activeNavTab === 'leads' && !canManageCrm) {
+    if ((activeNavTab === 'leads' || activeNavTab === 'lead-summary') && !canManageCrm) {
       setActiveNavTab('overview');
       window.history.replaceState(null, '', '/');
     }
@@ -137,6 +139,8 @@ function DashboardContent() {
       path = aId ? `/assignees/${encodeURIComponent(aId)}` : '/assignees';
     } else if (tab === 'organic') {
       path = '/organic-leads';
+    } else if (tab === 'lead-summary') {
+      path = '/lead-summary';
     } else if (tab === 'user-management') {
       path = '/user-management';
     } else {
@@ -198,6 +202,9 @@ function DashboardContent() {
       } else if (path.startsWith('/organic-leads')) {
         setActiveNavTab('organic');
         setSelectedAssigneeId(null);
+      } else if (path.startsWith('/lead-summary')) {
+        setActiveNavTab(canManageCrm ? 'lead-summary' : 'overview');
+        setSelectedAssigneeId(null);
       } else {
         const tab = params.get('tab') || 'overview';
         setActiveNavTab(tab);
@@ -221,7 +228,7 @@ function DashboardContent() {
 
   const handleNavigateTab = (tab: string, assigneeId?: string | null) => {
     if (tab === 'user-management' && !isSuperAdmin) return;
-    if (tab === 'leads' && !canManageCrm) return;
+    if ((tab === 'leads' || tab === 'lead-summary') && !canManageCrm) return;
     setActiveNavTab(tab);
     if (tab === 'assignees') {
       setSelectedAssigneeId(assigneeId || null);
@@ -229,6 +236,9 @@ function DashboardContent() {
     } else if (tab === 'organic') {
       setSelectedAssigneeId(null);
       updateUrl(selectedCampaignId, 'organic', null);
+    } else if (tab === 'lead-summary') {
+      setSelectedAssigneeId(null);
+      updateUrl(selectedCampaignId, 'lead-summary', null);
     } else if (tab === 'user-management') {
       setSelectedAssigneeId(null);
       updateUrl(selectedCampaignId, 'user-management', null);
@@ -572,7 +582,7 @@ function DashboardContent() {
       />
 
       {/* Ambient hero container (Only for Campaign views) */}
-      {activeNavTab !== 'assignees' && activeNavTab !== 'organic' && activeNavTab !== 'user-management' && (
+      {activeNavTab !== 'assignees' && activeNavTab !== 'organic' && activeNavTab !== 'lead-summary' && activeNavTab !== 'user-management' && (
         <div className="relative overflow-hidden border-b border-[var(--border-subtle)] bg-[var(--bg-page)] tc-ambient-hero">
           <div className="absolute inset-0 tc-grid-bg opacity-30 pointer-events-none" aria-hidden="true" />
           <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-5 pb-6 relative z-10 space-y-4">
@@ -620,6 +630,10 @@ function DashboardContent() {
       {activeNavTab === 'user-management' && isSuperAdmin ? (
         <main className="flex-1 px-4 sm:px-6 py-6 space-y-6 max-w-[1440px] mx-auto w-full tc-fade-in">
           <UserAccessManagementPage />
+        </main>
+      ) : activeNavTab === 'lead-summary' && canManageCrm ? (
+        <main className="flex-1 px-4 sm:px-6 py-6 space-y-6 max-w-[1440px] mx-auto w-full tc-fade-in">
+          <LeadSummaryPage />
         </main>
       ) : activeNavTab === 'organic' ? (
         <main className="flex-1 px-4 sm:px-6 py-6 space-y-6 max-w-[1440px] mx-auto w-full tc-fade-in">

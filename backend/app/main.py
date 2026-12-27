@@ -17,6 +17,7 @@ from app.api.routes_campaign import router as campaign_router
 from app.api.routes_sync import router as sync_router
 from app.api.routes_dashboard import router as dashboard_router
 from app.api.routes_leads import router as leads_router
+from app.api.routes_lead_summary import router as lead_summary_router
 from app.api.routes_analytics import router as analytics_router
 from app.api.routes_reconciliation import router as reconciliation_router
 from app.api.routes_organic import router as organic_router
@@ -89,6 +90,7 @@ app.include_router(campaign_router, prefix="/api")
 app.include_router(sync_router, prefix="/api")
 app.include_router(dashboard_router, prefix="/api")
 app.include_router(leads_router, prefix="/api")
+app.include_router(lead_summary_router, prefix="/api")
 app.include_router(analytics_router, prefix="/api")
 app.include_router(reconciliation_router, prefix="/api")
 app.include_router(organic_router, prefix="/api")

@@ -14,6 +14,7 @@ import {
   CalendarRange,
   GitCommitHorizontal,
   UserSearch,
+  GitBranch,
   Scale,
   Activity,
   Leaf,
@@ -127,7 +128,12 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'cohorts', label: 'Created-On Cohorts', icon: CalendarRange },
     { id: 'assignees', label: 'Assignee Performance', icon: Users },
     { id: 'transitions', label: 'Status Changes', icon: GitCommitHorizontal },
-    ...(canManageCrm ? [{ id: 'leads', label: 'Leads', icon: UserSearch }] : []),
+    ...(canManageCrm
+      ? [
+          { id: 'leads', label: 'Leads', icon: UserSearch },
+          { id: 'lead-summary', label: 'Lead Summary', icon: GitBranch },
+        ]
+      : []),
     { id: 'reconciliation', label: 'Reconciliation', icon: Scale },
     { id: 'sync', label: 'Sync Monitor', icon: Activity },
     { id: 'organic', label: 'Organic Leads', icon: Leaf, highlight: true },
